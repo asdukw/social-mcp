@@ -151,6 +151,41 @@ social-mcp doctor
 uv tool upgrade social-mcp
 ```
 
+### 方式三：一键注册到 Codex
+
+```shell
+uvx --from git+https://github.com/asdukw/social-mcp social-mcp setup codex
+```
+
+该命令会调用 `codex mcp add` 把 `social-mcp` 注册到 Codex 用户级配置。已有同名配置时可加 `--force` 覆盖，先用 `--dry-run` 可只查看将执行的命令。其他智能体可运行 `social-mcp setup json` 获取通用 MCP JSON 配置片段。
+
+## 复制给 Agent 的接入 Prompt
+
+把下面这段直接发给你正在使用的 Codex、Claude Code、Cursor、OpenCode 等智能体，让它自己完成 MCP 接入：
+
+```text
+请帮我接入名为 social-mcp 的 MCP 服务。
+
+服务启动命令：
+- command: uvx
+- args: ["--from", "git+https://github.com/asdukw/social-mcp", "social-mcp", "serve"]
+
+请按以下要求完成接入：
+1. 先检查 uvx 是否可用。如果不可用，请停下来告诉我如何安装 uv，不要改动无关环境。
+2. 不要克隆仓库，也不要手动 pip install，直接使用上面的 uvx 启动命令。
+3. 按你所在客户端的 MCP 配置方式，把 social-mcp 注册到用户级或全局配置：
+   - 如果你有 MCP 管理命令，直接使用该命令注册，名称为 social-mcp。
+   - 如果你是 Codex，可以运行：uvx --from git+https://github.com/asdukw/social-mcp social-mcp setup codex
+   - 如果 Codex 已存在同名配置且需要更新，运行上面的命令时追加 --force。
+   - 其他客户端请把 command 和 args 写入对应的 MCP 配置文件，或输出正确的配置片段让我确认。
+4. 不要创建重复的 social-mcp 配置，也不要修改其他无关的 MCP 配置。
+5. 注册完成后运行以下命令验证：
+   uvx --from git+https://github.com/asdukw/social-mcp social-mcp --version
+   uvx --from git+https://github.com/asdukw/social-mcp social-mcp doctor
+6. 如果 doctor 没有检测到 Chrome、Edge 或 Chromium，请提醒我安装浏览器或设置 SOCIAL_MCP_BROWSER_PATH。
+7. 最后告诉我改动了哪个配置文件、注册结果，以及是否需要重启当前会话。
+```
+
 ## 从源码启动
 
 要求 Python 3.11+ 与 uv。
