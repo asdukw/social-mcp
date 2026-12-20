@@ -86,7 +86,7 @@
 
 ## 简易安装（无需克隆）
 
-服务本体是一个 Python 包，通过 stdio 与 MCP 宿主通信。唯一的前置依赖是 [uv](https://docs.astral.sh/uv/) 与本机已安装的 Chrome / Edge / Chromium。
+服务本体是一个 Python 包，通过 stdio 与 MCP 宿主通信。推荐使用 [uv](https://docs.astral.sh/uv/)，但 `uvx` 不是运行前提：任何能启动 Python 或已安装的 `social-mcp` 可执行文件的 MCP 宿主都可以运行本服务。本机始终需要已安装的 Chrome / Edge / Chromium。
 
 安装 uv：
 
@@ -132,6 +132,12 @@ social-mcp --version
 social-mcp doctor
 ```
 
+如果只安装了 `uv` 而没有 `uvx` 别名，也可以使用：
+
+```shell
+uv tool run --from git+https://github.com/asdukw/social-mcp social-mcp serve
+```
+
 全局安装后，MCP 宿主配置中的命令简化为：
 
 ```json
@@ -151,6 +157,33 @@ social-mcp doctor
 uv tool upgrade social-mcp
 ```
 
+### 方式三：没有 uv 时，使用 pipx
+
+```shell
+pipx install git+https://github.com/asdukw/social-mcp
+social-mcp serve
+```
+
+需要 Python 3.11+ 与 pipx。MCP 宿主配置中的 `command` 使用 `social-mcp`，`args` 使用 `["serve"]`。
+
+### 方式四：只用 Python venv 与 pip
+
+```shell
+# macOS / Linux
+python3.11 -m venv ~/.social-mcp-venv
+~/.social-mcp-venv/bin/python -m pip install git+https://github.com/asdukw/social-mcp
+~/.social-mcp-venv/bin/python -m social_mcp serve
+```
+
+```powershell
+# Windows PowerShell
+py -3.11 -m venv "$HOME\.social-mcp-venv"
+& "$HOME\.social-mcp-venv\Scripts\python.exe" -m pip install git+https://github.com/asdukw/social-mcp
+& "$HOME\.social-mcp-venv\Scripts\python.exe" -m social_mcp serve
+```
+
+MCP 宿主配置中 `command` 使用该 venv 的 Python 绝对路径，`args` 使用 `["-m", "social_mcp", "serve"]`，或直接使用 venv 中的 `social-mcp` / `social-mcp.exe` 可执行文件。
+
 ## 复制给 Agent 的接入 Prompt
 
 把下面这段直接发给你正在使用的 Codex、Claude Code、Cursor、OpenCode 等智能体，让它自己完成 MCP 接入：
@@ -158,23 +191,26 @@ uv tool upgrade social-mcp
 ```text
 请帮我接入名为 social-mcp 的 MCP 服务。
 
-服务启动命令：
+推荐启动命令（如果 uvx 可用）：
 - command: uvx
 - args: ["--from", "git+https://github.com/asdukw/social-mcp", "social-mcp", "serve"]
 
 请按以下要求完成接入：
-1. 先检查 uvx 是否可用。如果不可用，请停下来告诉我如何安装 uv，不要改动无关环境。
-2. 不要克隆仓库，也不要手动 pip install，直接使用上面的 uvx 启动命令。
-3. 按你所在客户端自己的 MCP 配置方式，把 social-mcp 注册到用户级或全局配置：
+1. 先检查本机可用的运行器，优先级：uvx、uv（uv tool run）、pipx、Python 3.11+ venv。不要假设 uvx 一定存在。
+2. 如果没有任何可用运行器，请停下来告诉我需要安装什么，不要改动无关环境。
+3. 选择你验证可用的方式启动 social-mcp，可以使用：
+   - uvx: uvx --from git+https://github.com/asdukw/social-mcp social-mcp serve
+   - uv: uv tool run --from git+https://github.com/asdukw/social-mcp social-mcp serve
+   - pipx: pipx run --spec git+https://github.com/asdukw/social-mcp social-mcp serve
+   - venv: 用 venv 的 python -m pip install git+https://github.com/asdukw/social-mcp，再用该 venv 的 python -m social_mcp serve
+4. 按你所在客户端自己的 MCP 配置方式，把 social-mcp 注册到用户级或全局配置：
    - 优先检查并使用客户端自带的 MCP 管理命令或配置文件，例如 `codex mcp add` 或其他等价的 CLI 命令。
-   - 如果客户端没有管理命令，直接把下面的 command 和 args 写入对应的 MCP 配置文件，或输出正确的配置片段让我确认。
+   - 如果客户端没有管理命令，把实际可用的 command 和 args 写入对应的 MCP 配置文件，或输出正确的配置片段让我确认。
    - 服务名使用 social-mcp。
-4. 不要创建重复的 social-mcp 配置，也不要修改其他无关的 MCP 配置；已有同名配置时更新它。
-5. 注册完成后运行以下命令验证：
-   uvx --from git+https://github.com/asdukw/social-mcp social-mcp --version
-   uvx --from git+https://github.com/asdukw/social-mcp social-mcp doctor
-6. 如果 doctor 没有检测到 Chrome、Edge 或 Chromium，请提醒我安装浏览器或设置 SOCIAL_MCP_BROWSER_PATH。
-7. 最后告诉我改动了哪个配置文件、注册结果，以及是否需要重启当前会话。
+5. 不要创建重复的 social-mcp 配置，也不要修改其他无关的 MCP 配置；已有同名配置时更新它。
+6. 注册完成后用你实际采用的启动命令验证 --version 与 doctor。
+7. 如果 doctor 没有检测到 Chrome、Edge 或 Chromium，请提醒我安装浏览器或设置 SOCIAL_MCP_BROWSER_PATH。
+8. 最后告诉我改动了哪个配置文件、实际使用的启动命令、注册结果，以及是否需要重启当前会话。
 ```
 
 ## 从源码启动
