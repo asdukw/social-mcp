@@ -121,3 +121,102 @@ def test_x_composer_fill_works_in_real_chromium(isolated_home: Path) -> None:
             assert page.locator('[role="dialog"]').count() == 0
     finally:
         launcher.stop_browser()
+
+
+def test_search_extractors_on_local_dom(isolated_home: Path) -> None:
+    if os.environ.get("SOCIAL_MCP_INTEGRATION") != "1":
+        pytest.skip("设置 SOCIAL_MCP_INTEGRATION=1 后运行真实浏览器集成测试")
+
+    from playwright.sync_api import sync_playwright
+
+    from social_mcp.platforms import x as x_platform
+    from social_mcp.platforms import xiaohongshu as xhs_platform
+
+    if launcher.detect_browser() is None:
+        pytest.skip("本机未安装 Chrome / Edge / Chromium")
+
+    session = launcher.ensure_browser(headed=False)
+    try:
+        with sync_playwright() as playwright:
+            _, _, page = launcher.connect(playwright, session)
+            page.set_content(
+                '<article data-testid="tweet">'
+                '<a href="https://x.com/alice/status/111"><time datetime="2026-12-20T01:02:03Z">2h</time></a>'
+                '<div data-testid="User-Name">Alice<br><span>@alice</span></div>'
+                '<div data-testid="tweetText">Hello <b>world</b></div>'
+                '<button data-testid="reply" aria-label="3 replies">3</button>'
+                '<button data-testid="like" aria-label="12 likes">12</button>'
+                '<div data-testid="tweetPhoto"><img src="https://example.com/a.jpg"></div>'
+                "</article>"
+                '<article data-testid="tweet">'
+                '<a href="https://x.com/bob/status/222"></a>'
+                '<div data-testid="tweetText">Second post</div>'
+                "</article>"
+            )
+            x_posts = x_platform._extract_search_posts(page)
+            assert len(x_posts) == 2
+            assert x_posts[0].post_id == "111"
+            assert x_posts[0].url == "https://x.com/alice/status/111"
+            assert x_posts[0].author == "Alice"
+            assert x_posts[0].text == "Hello world"
+            assert x_posts[0].published_at == "2026-12-20T01:02:03Z"
+            assert x_posts[0].metrics == {"reply": "3 replies", "like": "12 likes"}
+            assert x_posts[0].media == ["https://example.com/a.jpg"]
+
+            page.set_content(
+                '<section class="note-item">'
+                '<a class="cover" href="https://www.xiaohongshu.com/explore/abc123?xsec_token=tok">'
+                '<img src="https://example.com/cover.jpg"></a>'
+                '<div class="title"><span>咖啡测评</span></div>'
+                '<div class="author"><span class="name">小明</span>'
+                '<span class="time">昨天</span></div>'
+                '<div class="like-wrapper"><span class="count">1234</span></div>'
+                "</section>"
+                '<section class="query-note-item">'
+                '<a href="https://www.xiaohongshu.com/explore/deadbeef">相关搜索</a>'
+                "</section>"
+            )
+            xhs_posts = xhs_platform._extract_search_posts(page)
+            assert len(xhs_posts) == 1
+            assert xhs_posts[0].post_id == "abc123"
+            assert xhs_posts[0].url.startswith("https://www.xiaohongshu.com/explore/abc123")
+            assert xhs_posts[0].title == "咖啡测评"
+            assert xhs_posts[0].author == "小明"
+            assert xhs_posts[0].published_at == "昨天"
+            assert xhs_posts[0].metrics == {"likes": "1234"}
+            assert xhs_posts[0].media == ["https://example.com/cover.jpg"]
+
+            page.set_content("<div id='app'></div>")
+            page.evaluate(
+                """() => {
+                  window.__INITIAL_STATE__ = {
+                    search: {
+                      feeds: {
+                        value: [{
+                          id: 'a1b2c3',
+                          xsecToken: 'state-token',
+                          noteCard: {
+                            displayTitle: '状态标题',
+                            user: { nickname: '状态作者' },
+                            interactInfo: {
+                              likedCount: '99',
+                              collectedCount: '8',
+                              commentCount: '7'
+                            },
+                            cover: { urlDefault: 'https://example.com/state.jpg' }
+                          }
+                        }]
+                      }
+                    }
+                  };
+                }"""
+            )
+            state_posts = xhs_platform._extract_search_posts(page)
+            assert len(state_posts) == 1
+            assert state_posts[0].post_id == "a1b2c3"
+            assert "xsec_token=state-token" in state_posts[0].url
+            assert state_posts[0].title == "状态标题"
+            assert state_posts[0].author == "状态作者"
+            assert state_posts[0].metrics["likes"] == "99"
+    finally:
+        launcher.stop_browser()

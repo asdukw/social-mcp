@@ -1,5 +1,5 @@
 """业务服务层。"""
 
-from . import auth, posting, runtime
+from . import auth, posting, runtime, search
 
-__all__ = ["auth", "posting", "runtime"]
+__all__ = ["auth", "posting", "runtime", "search"]

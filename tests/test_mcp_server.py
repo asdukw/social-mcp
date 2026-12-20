@@ -42,6 +42,7 @@ def test_stdio_server_lists_and_calls_safe_tools(tmp_path: Path) -> None:
                 "list_platforms",
                 "open_login",
                 "prepare_post",
+                "search_posts",
                 "check_login",
                 "browser_status",
                 "close_browser",
@@ -75,6 +76,11 @@ def test_stdio_server_lists_and_calls_safe_tools(tmp_path: Path) -> None:
             )
             assert "没有可发布的草稿" in publish_text
 
+            empty_search = await session.call_tool("search_posts", {"platform": "x", "query": ""})
+            assert empty_search.is_error is True
+            search_text = "".join(getattr(item, "text", "") for item in empty_search.content)
+            assert "搜索关键词为空" in search_text
+
             closed = _payload(await session.call_tool("close_browser", {}))
             assert closed["closed"] is False
 
@@ -94,6 +100,7 @@ def test_tool_schema_mentions_login_flow(tmp_path: Path) -> None:
             assert tools["open_login"].input_schema["required"] == ["platform"]
             assert tools["prepare_post"].input_schema["required"] == ["platform"]
             assert tools["prepare_post"].input_schema["properties"]["dry_run"]["default"] is True
+            assert tools["search_posts"].input_schema["required"] == ["platform", "query"]
             assert "小红书" in (tools["list_platforms"].description or "")
 
     asyncio.run(run())

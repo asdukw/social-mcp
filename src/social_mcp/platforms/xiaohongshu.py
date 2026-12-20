@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import contextlib
+import json
+import time
 from typing import Any
+from urllib.parse import urlencode
 
+from ..errors import SocialMcpError
+from ..models import PostRecord
 from .base import Platform, PlatformAdapter
 
 XHS_PLATFORM = Platform(
@@ -17,6 +22,119 @@ XHS_PLATFORM = Platform(
     # 游客态也会下发 web_session，登录态必须看 /explore 页面状态，不能只看 cookie
     login_cookie_names=(),
 )
+
+_SEARCH_EXTRACT_JS = """() => {
+  const unwrap = (value) => {
+    let current = value;
+    for (let i = 0; i < 3; i += 1) {
+      if (current && typeof current === 'object') {
+        if ('value' in current) { current = current.value; continue; }
+        if ('_value' in current) { current = current._value; continue; }
+      }
+      break;
+    }
+    return current;
+  };
+  const out = [];
+  const seen = new Set();
+  const push = (raw) => {
+    const id = String(raw.id || '').trim();
+    const url = String(raw.url || '').trim();
+    const key = id || url;
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    const metrics = {};
+    for (const [keyName, value] of Object.entries(raw.metrics || {})) {
+      const text = String(value || '').trim();
+      if (text) metrics[keyName] = text;
+    }
+    out.push({
+      id,
+      url,
+      author: String(raw.author || '').trim(),
+      title: String(raw.title || '').trim(),
+      text: String(raw.text || raw.title || '').trim(),
+      published_at: String(raw.published_at || '').trim(),
+      metrics,
+      media: Array.isArray(raw.media) ? raw.media.filter(Boolean) : [],
+    });
+  };
+
+  try {
+    const root = window.__INITIAL_STATE__;
+    const search = root && root.search;
+    const feeds = unwrap(search && search.feeds);
+    if (Array.isArray(feeds)) {
+      for (const item of feeds) {
+        if (!item || typeof item !== 'object') continue;
+        const nc = item.noteCard || item.note_card || item.note || {};
+        const user = nc.user || {};
+        const info = nc.interactInfo || nc.interact_info || {};
+        const cover = nc.cover || {};
+        const id = item.id || nc.noteId || nc.note_id || '';
+        const token = item.xsecToken || item.xsec_token || '';
+        const title = nc.displayTitle || nc.display_title || nc.title || '';
+        const author = user.nickname || user.nickName || user.nick_name || user.name || '';
+        const likes = info.likedCount || info.liked_count || '';
+        const collects = info.collectedCount || info.collected_count || '';
+        const comments = info.commentCount || info.comment_count || '';
+        const shared = info.sharedCount || info.shared_count || '';
+        const coverUrl = cover.urlDefault || cover.url_default || cover.urlPre || cover.url_pre || '';
+        let url = item.url || '';
+        if (id) {
+          url = 'https://www.xiaohongshu.com/explore/' + id;
+          if (token) {
+            url += '?xsec_token=' + encodeURIComponent(token) + '&xsec_source=pc_search';
+          }
+        }
+        push({
+          id, url, author, title, text: title, published_at: '',
+          metrics: {likes, collects, comments, shared},
+          media: coverUrl ? [coverUrl] : [],
+        });
+      }
+    }
+  } catch (e) {}
+
+  if (out.length) return JSON.stringify(out);
+
+  const anchors = Array.from(document.querySelectorAll('a[href*="/explore/"], a[href*="/search_result/"]'));
+  for (const anchor of anchors) {
+    const hrefRaw = anchor.getAttribute('href') || '';
+    let href = hrefRaw;
+    try { href = new URL(hrefRaw, location.origin).href; } catch (e) {}
+    const idMatch = href.match(/\\/(?:explore|search_result)\\/([a-f0-9]+)/i);
+    if (!idMatch) continue;
+    const id = idMatch[1];
+    if (seen.has(id)) continue;
+    const card = anchor.closest('section') || anchor.closest('.note-item') || anchor;
+    if (card.classList && (card.classList.contains('query-note-item') || card.closest('.query-note-item'))) continue;
+    const titleEl = card.querySelector('.title, .note-title, a.title');
+    let title = titleEl ? (titleEl.textContent || '').trim() : '';
+    if (!title) {
+      const text = (card.innerText || '').trim();
+      title = text.split('\\n').map(s => s.trim()).filter(Boolean)[0] || '';
+    }
+    const authorEl = card.querySelector('.author-wrapper .name, .author .name, .author-name, [class*="author"] .name, .nickname');
+    let author = authorEl ? (authorEl.textContent || '').trim() : '';
+    if (!author) {
+      const userLink = card.querySelector('a[href*="/user/profile/"]');
+      if (userLink) author = (userLink.innerText || '').trim().split('\\n')[0] || '';
+    }
+    const likeEl = card.querySelector('.like-wrapper .count, [class*="like"] .count, .like-count');
+    const likes = likeEl ? (likeEl.textContent || '').trim() : '';
+    const timeEl = card.querySelector('.author .time, .time');
+    const published = timeEl ? (timeEl.textContent || '').trim() : '';
+    const coverImg = card.querySelector('.cover img, img');
+    const cover = coverImg ? (coverImg.currentSrc || coverImg.src || coverImg.getAttribute('data-src') || '') : '';
+    push({
+      id, url: href, author, title, text: title, published_at: published,
+      metrics: likes ? {likes} : {},
+      media: cover ? [cover] : [],
+    });
+  }
+  return JSON.stringify(out);
+}"""
 
 _STATE_JS = """() => {
   const root = window.__INITIAL_STATE__;
@@ -43,8 +161,109 @@ _STATE_JS = """() => {
 }"""
 
 
+def _extract_search_posts(page: Any) -> list[PostRecord]:
+    try:
+        raw = page.evaluate(_SEARCH_EXTRACT_JS)
+    except Exception:
+        return []
+    if not isinstance(raw, str) or not raw:
+        return []
+    try:
+        items = json.loads(raw)
+    except ValueError:
+        return []
+    if not isinstance(items, list):
+        return []
+    records: list[PostRecord] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        metrics_raw = item.get("metrics") or {}
+        metrics = (
+            {str(key): str(value) for key, value in metrics_raw.items()}
+            if isinstance(metrics_raw, dict)
+            else {}
+        )
+        media_raw = item.get("media") or []
+        media = [str(entry) for entry in media_raw] if isinstance(media_raw, list) else []
+        records.append(
+            PostRecord(
+                platform="xiaohongshu",
+                post_id=str(item.get("id") or ""),
+                url=str(item.get("url") or ""),
+                author=str(item.get("author") or ""),
+                title=str(item.get("title") or ""),
+                text=str(item.get("text") or ""),
+                published_at=str(item.get("published_at") or ""),
+                metrics=metrics,
+                media=media,
+            )
+        )
+    return records
+
+
 class XiaohongshuAdapter(PlatformAdapter):
     platform = XHS_PLATFORM
+
+    def search(self, page: Any, query: str, limit: int) -> list[PostRecord]:
+        url = "https://www.xiaohongshu.com/search_result?" + urlencode(
+            {"keyword": query, "source": "web_search_result_notes"}
+        )
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=45_000)
+        except Exception as exc:
+            raise SocialMcpError(
+                f"打开小红书搜索页失败：{exc}",
+                "检查网络或代理后重试 search_posts",
+            ) from exc
+        if (
+            self.is_login_like(page.url)
+            or self.is_error_like(page.url)
+            or self._login_modal_visible(page)
+        ):
+            raise SocialMcpError(
+                f"{self.label} 登录态已失效或需要登录，无法执行搜索",
+                '请先调用 open_login(platform="xiaohongshu") 重新登录',
+            )
+
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if _extract_search_posts(page):
+                break
+            with contextlib.suppress(Exception):
+                page.wait_for_timeout(400)
+
+        collected: list[PostRecord] = []
+        seen: set[str] = set()
+        stale_rounds = 0
+        for _ in range(30):
+            added = 0
+            for record in _extract_search_posts(page):
+                key = record.post_id or record.url
+                if key and key not in seen:
+                    seen.add(key)
+                    collected.append(record)
+                    added += 1
+                    if len(collected) >= limit:
+                        return collected[:limit]
+            stale_rounds = stale_rounds + 1 if added == 0 else 0
+            if stale_rounds >= 6:
+                break
+            with contextlib.suppress(Exception):
+                page.mouse.wheel(0, 1400)
+            with contextlib.suppress(Exception):
+                page.wait_for_timeout(1800)
+        return collected[:limit]
+
+    def _login_modal_visible(self, page: Any) -> bool:
+        for selector in (".login-container", ".login-modal"):
+            try:
+                locator = page.locator(selector).first
+                if locator.count() > 0 and locator.is_visible():
+                    return True
+            except Exception:
+                continue
+        return False
 
     def check_login(self, context: Any, page: Any | None = None) -> bool:
         temporary = page is None

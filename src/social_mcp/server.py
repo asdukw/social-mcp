@@ -10,7 +10,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from . import __version__
 from .errors import SocialMcpError
-from .services import auth, posting, runtime
+from .services import auth, posting, runtime, search
 
 mcp = MCPServer(
     "social-mcp",
@@ -21,6 +21,7 @@ mcp = MCPServer(
         "用户完成登录后调用 check_login 确认；需要关闭后台浏览器时调用 close_browser。"
         "prepare_post 默认 dry_run=true，只把内容填入发帖编辑器，不会自动发布；"
         "仅当用户明确说允许发帖、可以发帖、确认发布等授权语时，才可传 dry_run=false 真正发布。"
+        "search_posts 基于已登录的浏览器搜索 X 或小红书帖子，并保存为结构化 Markdown。"
     ),
 )
 
@@ -71,6 +72,28 @@ async def prepare_post(
         dry_run: 默认为 true，只填草稿不发布；仅在用户明确授权发布时设为 false。
     """
     return await _call_service(posting.prepare_post, platform, text, media_paths, dry_run)
+
+
+@mcp.tool()
+async def search_posts(
+    platform: str,
+    query: str,
+    limit: int = 10,
+    output_path: str | None = None,
+) -> dict[str, Any]:
+    """基于已登录浏览器搜索指定平台的帖子，并持久化为结构化 Markdown。
+
+    当前支持 X（platform="x"）与小红书（platform="xiaohongshu"）。结果以帖子为粒度，
+    包含作者、链接、正文/标题、互动数据与媒体链接，默认保存到
+    ``SOCIAL_MCP_HOME/exports/``，也可用 output_path 指定输出文件或目录。
+
+    Args:
+        platform: 平台 ID，支持 xiaohongshu（别名 xhs、小红书）与 x（别名 twitter）。
+        query: 搜索关键词。
+        limit: 期望读取的帖子数量，默认 10，最大 50。
+        output_path: 可选的 Markdown 输出文件路径或目录；省略时写入默认导出目录。
+    """
+    return await _call_service(search.search_posts, platform, query, limit, output_path)
 
 
 @mcp.tool()

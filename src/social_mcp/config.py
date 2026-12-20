@@ -25,3 +25,8 @@ def state_file() -> Path:
 def browser_log() -> Path:
     """浏览器进程的 stdout/stderr 日志。"""
     return home_dir() / "browser.log"
+
+
+def exports_dir() -> Path:
+    """搜索结果的默认 Markdown 导出目录。"""
+    return home_dir() / "exports"

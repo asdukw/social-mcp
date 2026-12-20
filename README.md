@@ -1,8 +1,8 @@
 # social-mcp
 
-面向海内外社媒的 MCP 服务。当前提供**小红书**与 **X（Twitter）**的登录接入，以及 **X 的草稿式发帖 UI 自动化**：复用本机已安装的 Chrome / Edge / Chromium，在独立 profile 中持久化登录态。
+面向海内外社媒的 MCP 服务。当前提供**小红书**与 **X（Twitter）**的登录接入、基于登录态的帖子搜索与结构化 Markdown 导出，以及 **X 的草稿式发帖 UI 自动化**：复用本机已安装的 Chrome / Edge / Chromium，在独立 profile 中持久化登录态。
 
-> 当前未实现搜索、笔记与推文抓取等检索工具；发帖只支持 X 的界面自动化，默认 dry run 只填入编辑器，用户明确授权后才真正点击发布；小红书发帖尚未适配。
+> 搜索使用 UI 自动化读取帖子卡片，不依赖平台私有 API；发帖只支持 X，默认 dry run 只填入编辑器，用户明确授权后才真正点击发布；小红书发帖尚未适配。
 
 ## 工具
 
@@ -12,6 +12,7 @@
 | `open_login(platform)` | 打开有窗口的本机浏览器并进入平台登录页，由用户自行扫码或输入账号密码 |
 | `check_login(platform)` | 检查指定平台是否已登录，只返回布尔状态，不输出 cookie 值 |
 | `prepare_post(platform, text, media_paths, dry_run)` | 打开 X 发帖编辑器并填入文字与媒体；默认 `dry_run=true` 不发布，仅在用户明确授权时传 `dry_run=false` 真正发布 |
+| `search_posts(platform, query, limit, output_path)` | 基于登录态搜索 X 或小红书帖子，以帖子为粒度返回结构化结果并保存为 Markdown |
 | `browser_status` | 查看后台浏览器、可执行文件、profile 与运行模式，不启动浏览器 |
 | `close_browser` | 关闭后台浏览器，登录态保留在 profile 中 |
 
@@ -67,6 +68,29 @@
 - 如果编辑器中已有未发送内容且与本次 `text` 不一致，会拒绝覆盖并返回错误。
 - dry run 时 `text` 与 `media_paths` 至少提供一项；`media_paths` 最多 4 个本机文件路径，实际格式与大小限制由 X 编辑器校验。
 - 如果未登录 X，会返回错误并提示先调用 `open_login(platform="x")`。
+
+## 搜索与结构化 Markdown
+
+调用示例：
+
+```json
+{
+  "platform": "xiaohongshu",
+  "query": "咖啡",
+  "limit": 10
+}
+```
+
+- 支持平台：`xiaohongshu` 与 `x`。
+- 搜索前会检查平台登录态；未登录时提示先调用 `open_login`。
+- 使用已登录的专用 profile 浏览器，在临时标签页中打开搜索页并通过 UI 滚动加载，不会干扰当前发帖草稿或登录页面。
+- `limit` 默认 10，最大 50；达到指定数量或页面无法继续加载时停止。
+- 结果以帖子为粒度，字段包括：平台、帖子 ID、链接、作者、标题、正文/摘要、发布时间、互动数据、媒体链接。
+- 默认 Markdown 输出到 `~/.social-mcp/exports/<platform>-<时间戳>-<关键词>.md`；`output_path` 可指定文件或已存在的目录。
+- Markdown 包含 YAML front matter 与每条帖子的独立小节，便于人类阅读和后续程序解析。
+- X 抓取搜索结果中的推文正文与互动数据；小红书抓取搜索结果卡片中的标题、作者、互动数据、封面与链接，不额外打开笔记详情页。
+
+搜索实现位于 `src/social_mcp/platforms/x.py`、`src/social_mcp/platforms/xiaohongshu.py` 与 `src/social_mcp/services/search.py`。
 
 ## 浏览器与 profile
 
@@ -251,7 +275,8 @@ $env:SOCIAL_MCP_INTEGRATION = "1"; uv run pytest -m browser
 
 ## 已知限制
 
-- 检索工具尚未实现；当前只提供登录、草稿式发帖与浏览器会话管理。
+- 搜索依赖已登录的浏览器与平台页面结构；平台改版后需要更新对应适配器选择器。
+- 小红书搜索结果卡片不包含完整正文，当前只抓取卡片层信息；如需完整正文需要额外访问笔记详情页。
 - 发帖仅支持 X 的界面自动化；默认 dry run，用户明确授权后才真正发布；小红书发帖尚未适配。
 - X 页面结构变化可能导致编辑器选择器失效，需要更新 `src/social_mcp/platforms/x.py` 中的选择器并补充测试。
 - 小红书游客态也会下发 `web_session`，所以登录态通过 `/explore` 页面状态 `window.__INITIAL_STATE__.user.loggedIn`（辅以 `userInfo.guest` 与 DOM 标记）判定；X 通过 `auth_token` cookie 判定。平台调整登录机制后需要同步更新适配器。

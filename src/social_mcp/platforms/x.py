@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import sys
 import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 from ..errors import SocialMcpError
+from ..models import PostRecord
 from .base import DraftResult, Platform, PlatformAdapter
 
 X_PLATFORM = Platform(
@@ -48,6 +51,43 @@ _POST_BUTTON_SELECTORS = (
     '[data-testid="tweetButtonInline"]',
 )
 _POST_BUTTON_LABELS = {"post", "发帖", "发布", "tweet", "推文"}
+_SEARCH_EXTRACT_JS = """() => {
+  const articles = Array.from(document.querySelectorAll('article[data-testid="tweet"]'));
+  const out = [];
+  const seen = new Set();
+  for (const article of articles) {
+    const link = article.querySelector('a[href*="/status/"]');
+    if (!link) continue;
+    let href = link.href || link.getAttribute('href') || '';
+    try { href = new URL(href, location.origin).href; } catch (e) {}
+    href = href.split('?')[0];
+    const idMatch = href.match(/\\/status\\/(\\d+)/);
+    const id = idMatch ? idMatch[1] : '';
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const textEl = article.querySelector('[data-testid="tweetText"]');
+    const text = textEl ? (textEl.innerText || textEl.textContent || '').trim() : '';
+    const userEl = article.querySelector('[data-testid="User-Name"]');
+    const lines = userEl ? (userEl.innerText || '').split('\\n').map(s => s.trim()).filter(Boolean) : [];
+    const handle = lines.find(s => s.startsWith('@')) || '';
+    const author = lines.find(s => s && !s.startsWith('@') && !s.includes('·')) || handle.replace(/^@/, '') || '';
+    const timeEl = article.querySelector('time');
+    const published = timeEl ? (timeEl.getAttribute('datetime') || timeEl.innerText || '') : '';
+    const metrics = {};
+    for (const key of ['reply', 'retweet', 'like', 'bookmark']) {
+      const btn = article.querySelector(`[data-testid="${key}"]`);
+      if (btn) {
+        const label = (btn.getAttribute('aria-label') || btn.innerText || '').trim();
+        if (label) metrics[key] = label;
+      }
+    }
+    const media = Array.from(article.querySelectorAll('[data-testid="tweetPhoto"] img'))
+      .map(img => img.currentSrc || img.src || '')
+      .filter(Boolean);
+    out.push({id, url: href, author, text, published_at: published, metrics, media});
+  }
+  return JSON.stringify(out);
+}"""
 
 
 def _wait_for_composer(page: Any, timeout_ms: int) -> tuple[Any | None, str | None, str | None]:
@@ -213,11 +253,94 @@ def _has_media_preview(page: Any) -> bool:
     return False
 
 
+def _extract_search_posts(page: Any) -> list[PostRecord]:
+    try:
+        raw = page.evaluate(_SEARCH_EXTRACT_JS)
+    except Exception:
+        return []
+    if not isinstance(raw, str) or not raw:
+        return []
+    try:
+        items = json.loads(raw)
+    except ValueError:
+        return []
+    if not isinstance(items, list):
+        return []
+    records: list[PostRecord] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("text") or "")
+        first_line = next((line.strip() for line in text.splitlines() if line.strip()), "")
+        metrics_raw = item.get("metrics") or {}
+        metrics = (
+            {str(key): str(value) for key, value in metrics_raw.items()}
+            if isinstance(metrics_raw, dict)
+            else {}
+        )
+        media_raw = item.get("media") or []
+        media = [str(entry) for entry in media_raw] if isinstance(media_raw, list) else []
+        records.append(
+            PostRecord(
+                platform="x",
+                post_id=str(item.get("id") or ""),
+                url=str(item.get("url") or ""),
+                author=str(item.get("author") or ""),
+                title=first_line[:100],
+                text=text,
+                published_at=str(item.get("published_at") or ""),
+                metrics=metrics,
+                media=media,
+            )
+        )
+    return records
+
+
 class XAdapter(PlatformAdapter):
     platform = X_PLATFORM
 
     def check_login(self, context: Any, page: Any | None = None) -> bool:
         return self.platform.is_logged_in(context.cookies())
+
+    def search(self, page: Any, query: str, limit: int) -> list[PostRecord]:
+        url = "https://x.com/search?" + urlencode({"q": query, "src": "typed_query", "f": "live"})
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=45_000)
+        except Exception as exc:
+            raise SocialMcpError(
+                f"打开 X 搜索页失败：{exc}",
+                "检查网络或代理后重试 search_posts",
+            ) from exc
+        if self.is_login_like(page.url):
+            raise SocialMcpError(
+                f"{self.label} 登录态已失效，无法执行搜索",
+                '请先调用 open_login(platform="x") 重新登录',
+            )
+
+        with contextlib.suppress(Exception):
+            page.wait_for_selector('article[data-testid="tweet"]', timeout=12_000)
+
+        collected: list[PostRecord] = []
+        seen: set[str] = set()
+        stale_rounds = 0
+        for _ in range(30):
+            added = 0
+            for record in _extract_search_posts(page):
+                key = record.post_id or record.url
+                if key and key not in seen:
+                    seen.add(key)
+                    collected.append(record)
+                    added += 1
+                    if len(collected) >= limit:
+                        return collected[:limit]
+            stale_rounds = stale_rounds + 1 if added == 0 else 0
+            if stale_rounds >= 6:
+                break
+            with contextlib.suppress(Exception):
+                page.mouse.wheel(0, 1400)
+            with contextlib.suppress(Exception):
+                page.wait_for_timeout(1800)
+        return collected[:limit]
 
     def prepare_draft(self, page: Any, text: str, media_paths: Sequence[Path]) -> DraftResult:
         locator, kind, selector = self._open_composer(page)

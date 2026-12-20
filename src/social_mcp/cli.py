@@ -31,7 +31,7 @@ def _doctor(_: argparse.Namespace) -> None:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="social-mcp",
-        description="社媒 MCP 服务：复用本机 Chromium 独立 profile 登录，支持 X 发帖自动化",
+        description="社媒 MCP 服务：复用本机 Chromium 独立 profile 登录，支持帖子搜索与 X 发帖自动化",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command")

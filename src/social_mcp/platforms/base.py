@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from ..models import PostRecord
+
 
 @dataclass(frozen=True, slots=True)
 class Platform:
@@ -120,4 +122,13 @@ class PlatformAdapter:
         raise SocialMcpError(
             f"{self.label} 发帖尚未适配",
             "当前仅支持 X 的界面自动化发帖",
+        )
+
+    def search(self, page: Any, query: str, limit: int) -> list[PostRecord]:
+        """通过已登录的页面执行搜索并返回结构化帖子列表。"""
+        from ..errors import SocialMcpError
+
+        raise SocialMcpError(
+            f"{self.label} 搜索尚未适配",
+            "目前支持 X 与小红书的搜索结果抓取",
         )
