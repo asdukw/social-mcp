@@ -1,0 +1,135 @@
+# social-mcp
+
+面向海内外社媒的 MCP 服务。当前提供**小红书**与 **X（Twitter）**的登录接入，以及 **X 的草稿式发帖 UI 自动化**：复用本机已安装的 Chrome / Edge / Chromium，在独立 profile 中持久化登录态。
+
+> 当前未实现搜索、笔记与推文抓取等检索工具；发帖只支持 X 的界面自动化，默认 dry run 只填入编辑器，用户明确授权后才真正点击发布；小红书发帖尚未适配。
+
+## 工具
+
+| 工具 | 作用 |
+| --- | --- |
+| `list_platforms` | 列出已接入平台、登录地址与专用 profile 目录 |
+| `open_login(platform)` | 打开有窗口的本机浏览器并进入平台登录页，由用户自行扫码或输入账号密码 |
+| `check_login(platform)` | 检查指定平台是否已登录，只返回布尔状态，不输出 cookie 值 |
+| `prepare_post(platform, text, media_paths, dry_run)` | 打开 X 发帖编辑器并填入文字与媒体；默认 `dry_run=true` 不发布，仅在用户明确授权时传 `dry_run=false` 真正发布 |
+| `browser_status` | 查看后台浏览器、可执行文件、profile 与运行模式，不启动浏览器 |
+| `close_browser` | 关闭后台浏览器，登录态保留在 profile 中 |
+
+平台 ID：
+
+- `xiaohongshu`：别名 `xhs`、`小红书`
+- `x`：别名 `twitter`
+
+## 登录流程
+
+1. 调用 `list_platforms` 确认平台可用。
+2. 调用 `open_login`，例如 `open_login(platform="xiaohongshu")` 或 `open_login(platform="x")`。
+3. 在弹出的浏览器窗口中由用户自行完成登录（小红书可扫码，X 使用手机号、用户名/密码或第三方账号）。保持窗口打开。
+4. 调用 `check_login` 确认登录态。
+5. 不再需要浏览器时调用 `close_browser`；登录态已写入专用 profile，下次启动仍可复用。
+
+`open_login` 返回结果包含 `auth_url`，并在 `message` 中明确给出授权 URL，类似 Google Cloud SDK 的登录提示。若浏览器窗口没有自动弹出，可以手动打开该 URL；登录必须发生在服务启动的专用 profile 浏览器中，日常浏览器里的登录不会被服务读取。
+
+登录完成后即使手动关闭了浏览器，`check_login` 也会启动临时无窗口实例读取 profile 判定登录态。
+
+## 发帖（X，默认 dry run）
+
+准备草稿，默认不发布：
+
+```json
+{
+  "platform": "x",
+  "text": "帖子正文",
+  "media_paths": ["C:/path/to/photo.png"],
+  "dry_run": true
+}
+```
+
+用户明确说“允许发帖”“可以发帖”“确认发布”等授权语后，真正发布：
+
+```json
+{
+  "platform": "x",
+  "text": "帖子正文",
+  "media_paths": ["C:/path/to/photo.png"],
+  "dry_run": false
+}
+```
+
+如果已经通过 dry run 填好草稿，也可以不传 `text` / `media_paths`，直接传 `dry_run: false` 提交当前编辑器中的草稿。
+
+行为约定：
+
+- 使用 Playwright 通过 CDP 操作已登录的专用 profile 浏览器，打开发帖编辑器并填入文字与媒体。
+- 适配 X 当前新版编辑器和旧版 `data-testid` 编辑器：优先查找 `[role="dialog"] textarea`，并保留旧版选择器兜底。
+- 默认 `dry_run=true`，**不点击 Post / 发帖按钮**，返回 `published: false`；浏览器窗口保持打开，由用户检查后手动发布。
+- 仅当用户明确授权时才传 `dry_run=false`；工具会查找并点击 Post / 发帖按钮，等待编辑器关闭后返回 `published: true`。若点击后无法确认结果，会报错且不会自动重试，避免重复发帖。
+- 如果编辑器中已有未发送内容且与本次 `text` 不一致，会拒绝覆盖并返回错误。
+- dry run 时 `text` 与 `media_paths` 至少提供一项；`media_paths` 最多 4 个本机文件路径，实际格式与大小限制由 X 编辑器校验。
+- 如果未登录 X，会返回错误并提示先调用 `open_login(platform="x")`。
+
+## 浏览器与 profile
+
+- **复用本机浏览器**：按常见安装位置探测 Chrome、Edge、Chromium，也可用 `SOCIAL_MCP_BROWSER_PATH`（或 `CHROME_EXECUTABLE_PATH`）指定可执行文件。Playwright 只作为 CDP 客户端，不需要运行 `playwright install`。
+- **独立 profile**：位于 `~/.social-mcp/profiles/<浏览器名>`，例如 `~/.social-mcp/profiles/chrome`。与用户日常浏览器配置完全隔离，服务绝不读写日常 profile。
+- **分离进程与端口自发现**：浏览器以分离进程启动，通过 `--remote-debugging-port=0` 让 Chromium 自选端口；实际端口从 profile 下的 `DevToolsActivePort` 读取。
+- **登录态持久化**：cookie 保存在专用 profile 中。Chrome 与 Edge 使用不同子目录，切换浏览器不会共享登录态。
+- **敏感数据**：profile 内含登录 cookie，不要复制、提交或外传。工具返回不包含任何 cookie 值。
+
+## 环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `SOCIAL_MCP_HOME` | `~/.social-mcp` | 数据目录，包含 profile、浏览器日志与实例状态 |
+| `SOCIAL_MCP_BROWSER_PATH` | 自动探测 | 指定浏览器可执行文件路径；兼容 `CHROME_EXECUTABLE_PATH` |
+| `SOCIAL_MCP_PROXY` | 不设置 | 仅当需要强制浏览器走指定代理时设置，例如 `http://127.0.0.1:7897`；默认跟随系统代理，避免国内站点被强制绕行代理 |
+
+## 启动与注册
+
+要求 Python 3.11+、[uv](https://docs.astral.sh/uv/) 与本机 Chrome / Edge / Chromium。
+
+```shell
+uv sync
+uv run social-mcp
+```
+
+`social-mcp` 通过 stdio 提供 MCP 服务。按所用 MCP 宿主的配置格式注册下面这个命令片段：
+
+```json
+{
+  "command": "uv",
+  "args": ["--directory", "/absolute/path/to/social-mcp", "run", "social-mcp"]
+}
+```
+
+仓库内运行时可使用 `uv run python -m social_mcp`，等价于 `uv run social-mcp`。
+
+## 开发与验证
+
+```shell
+uv run ruff check .
+uv run ruff format --check .
+uv run pyright
+uv run pytest
+```
+
+默认测试完全离线。真实浏览器集成测试验证启动、CDP 接入、profile 跨重启持久化，以及 X 新旧编辑器在真实 Chromium 中的文字填入，默认跳过，显式运行：
+
+```shell
+SOCIAL_MCP_INTEGRATION=1 uv run pytest -m browser
+```
+
+PowerShell：
+
+```powershell
+$env:SOCIAL_MCP_INTEGRATION = "1"; uv run pytest -m browser
+```
+
+## 已知限制
+
+- 检索工具尚未实现；当前只提供登录、草稿式发帖与浏览器会话管理。
+- 发帖仅支持 X 的界面自动化；默认 dry run，用户明确授权后才真正发布；小红书发帖尚未适配。
+- X 页面结构变化可能导致编辑器选择器失效，需要更新 `src/social_mcp/platforms/x.py` 中的选择器并补充测试。
+- 小红书游客态也会下发 `web_session`，所以登录态通过 `/explore` 页面状态 `window.__INITIAL_STATE__.user.loggedIn`（辅以 `userInfo.guest` 与 DOM 标记）判定；X 通过 `auth_token` cookie 判定。平台调整登录机制后需要同步更新适配器。
+- 浏览器自动化可能触发平台风控。登录必须由用户在可见窗口中手动完成，服务不保存账号密码，也不自动过验证码。
+- 所有平台共用一个专用浏览器 profile；同一浏览器内同时登录多个平台，不同浏览器（Chrome / Edge）各自独立。
