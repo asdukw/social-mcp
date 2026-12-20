@@ -282,6 +282,7 @@ def test_prepare_post_refuses_to_publish_empty_editor(monkeypatch: pytest.Monkey
     page.visible.add(POST_BUTTON_SELECTOR)
     context = FakeContext([page], [_logged_in_cookie()])
     monkeypatch.setattr(posting, "ensure_browser", lambda headed=True: _session())
+    monkeypatch.setattr(posting, "current_session", lambda: _session())
 
     @contextlib.contextmanager
     def fake_connected(_: Session):

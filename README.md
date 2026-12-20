@@ -133,7 +133,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
   "mcpServers": {
     "social-mcp": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/asdukw/social-mcp", "social-mcp"]
+      "args": ["social-mcp", "serve"]
     }
   }
 }
@@ -144,14 +144,14 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 也可以手动验证：
 
 ```shell
-uvx --from git+https://github.com/asdukw/social-mcp social-mcp --version
-uvx --from git+https://github.com/asdukw/social-mcp social-mcp doctor
+uvx social-mcp --version
+uvx social-mcp doctor
 ```
 
 ### 方式二：全局安装命令
 
 ```shell
-uv tool install git+https://github.com/asdukw/social-mcp
+uv tool install social-mcp
 social-mcp --version
 social-mcp doctor
 ```
@@ -159,7 +159,7 @@ social-mcp doctor
 如果只安装了 `uv` 而没有 `uvx` 别名，也可以使用：
 
 ```shell
-uv tool run --from git+https://github.com/asdukw/social-mcp social-mcp serve
+uv tool run social-mcp serve
 ```
 
 全局安装后，MCP 宿主配置中的命令简化为：
@@ -184,7 +184,7 @@ uv tool upgrade social-mcp
 ### 方式三：没有 uv 时，使用 pipx
 
 ```shell
-pipx install git+https://github.com/asdukw/social-mcp
+pipx install social-mcp
 social-mcp serve
 ```
 
@@ -195,14 +195,14 @@ social-mcp serve
 ```shell
 # macOS / Linux
 python3.11 -m venv ~/.social-mcp-venv
-~/.social-mcp-venv/bin/python -m pip install git+https://github.com/asdukw/social-mcp
+~/.social-mcp-venv/bin/python -m pip install social-mcp
 ~/.social-mcp-venv/bin/python -m social_mcp serve
 ```
 
 ```powershell
 # Windows PowerShell
 py -3.11 -m venv "$HOME\.social-mcp-venv"
-& "$HOME\.social-mcp-venv\Scripts\python.exe" -m pip install git+https://github.com/asdukw/social-mcp
+& "$HOME\.social-mcp-venv\Scripts\python.exe" -m pip install social-mcp
 & "$HOME\.social-mcp-venv\Scripts\python.exe" -m social_mcp serve
 ```
 
@@ -217,16 +217,16 @@ MCP 宿主配置中 `command` 使用该 venv 的 Python 绝对路径，`args` �
 
 推荐启动命令（如果 uvx 可用）：
 - command: uvx
-- args: ["--from", "git+https://github.com/asdukw/social-mcp", "social-mcp", "serve"]
+- args: ["social-mcp", "serve"]
 
 请按以下要求完成接入：
 1. 先检查本机可用的运行器，优先级：uvx、uv（uv tool run）、pipx、Python 3.11+ venv。不要假设 uvx 一定存在。
 2. 如果没有任何可用运行器，请停下来告诉我需要安装什么，不要改动无关环境。
 3. 选择你验证可用的方式启动 social-mcp，可以使用：
-   - uvx: uvx --from git+https://github.com/asdukw/social-mcp social-mcp serve
-   - uv: uv tool run --from git+https://github.com/asdukw/social-mcp social-mcp serve
-   - pipx: pipx run --spec git+https://github.com/asdukw/social-mcp social-mcp serve
-   - venv: 用 venv 的 python -m pip install git+https://github.com/asdukw/social-mcp，再用该 venv 的 python -m social_mcp serve
+   - uvx: uvx social-mcp serve
+   - uv: uv tool run social-mcp serve
+   - pipx: pipx run social-mcp serve
+   - venv: 用 venv 的 python -m pip install social-mcp，再用该 venv 的 python -m social_mcp serve
 4. 按你所在客户端自己的 MCP 配置方式，把 social-mcp 注册到用户级或全局配置：
    - 优先检查并使用客户端自带的 MCP 管理命令或配置文件，例如 `codex mcp add` 或其他等价的 CLI 命令。
    - 如果客户端没有管理命令，把实际可用的 command 和 args 写入对应的 MCP 配置文件，或输出正确的配置片段让我确认。
