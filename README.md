@@ -84,25 +84,87 @@
 | `SOCIAL_MCP_BROWSER_PATH` | 自动探测 | 指定浏览器可执行文件路径；兼容 `CHROME_EXECUTABLE_PATH` |
 | `SOCIAL_MCP_PROXY` | 不设置 | 仅当需要强制浏览器走指定代理时设置，例如 `http://127.0.0.1:7897`；默认跟随系统代理，避免国内站点被强制绕行代理 |
 
-## 启动与注册
+## 简易安装（无需克隆）
 
-要求 Python 3.11+、[uv](https://docs.astral.sh/uv/) 与本机 Chrome / Edge / Chromium。
+服务本体是一个 Python 包，通过 stdio 与 MCP 宿主通信。唯一的前置依赖是 [uv](https://docs.astral.sh/uv/) 与本机已安装的 Chrome / Edge / Chromium。
 
-```shell
-uv sync
-uv run social-mcp
+安装 uv：
+
+```powershell
+# Windows PowerShell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```
 
-`social-mcp` 通过 stdio 提供 MCP 服务。按所用 MCP 宿主的配置格式注册下面这个命令片段：
+```shell
+# macOS / Linux
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+### 方式一：零安装，直接让 MCP 宿主通过 uvx 运行
+
+不需要克隆仓库，也不需要手动 `pip install`。在 MCP 宿主的配置中加入：
 
 ```json
 {
-  "command": "uv",
-  "args": ["--directory", "/absolute/path/to/social-mcp", "run", "social-mcp"]
+  "mcpServers": {
+    "social-mcp": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/asdukw/social-mcp", "social-mcp"]
+    }
+  }
 }
 ```
 
-仓库内运行时可使用 `uv run python -m social_mcp`，等价于 `uv run social-mcp`。
+不同宿主的配置键名可能不同，把上面的 `command` 与 `args` 放到宿主对应的 MCP 服务器配置位置即可。`uvx` 会缓存运行环境，首次启动稍慢，后续复用缓存。
+
+也可以手动验证：
+
+```shell
+uvx --from git+https://github.com/asdukw/social-mcp social-mcp --version
+uvx --from git+https://github.com/asdukw/social-mcp social-mcp doctor
+```
+
+### 方式二：全局安装命令
+
+```shell
+uv tool install git+https://github.com/asdukw/social-mcp
+social-mcp --version
+social-mcp doctor
+```
+
+全局安装后，MCP 宿主配置中的命令简化为：
+
+```json
+{
+  "mcpServers": {
+    "social-mcp": {
+      "command": "social-mcp",
+      "args": []
+    }
+  }
+}
+```
+
+升级全局安装：
+
+```shell
+uv tool upgrade social-mcp
+```
+
+## 从源码启动
+
+要求 Python 3.11+ 与 uv。
+
+```shell
+uv sync
+uv run social-mcp --help
+uv run social-mcp doctor
+uv run social-mcp
+```
+
+`social-mcp` 无参数时默认以 stdio 启动 MCP 服务；`social-mcp serve` 等价。仓库内运行时可使用 `uv run python -m social_mcp`。
+
+`doctor` 会输出浏览器探测结果、专用 profile 路径与当前运行实例，不启动浏览器。
 
 ## 开发与验证
 

@@ -24,7 +24,7 @@
 
 | 路径 | 职责 |
 | --- | --- |
-| `src/social_mcp/cli.py` | 命令行入口：日志配置与 stdio 启动 |
+| `src/social_mcp/cli.py` | 命令行入口：`serve`、`doctor`、`--version` 与日志配置 |
 | `src/social_mcp/server.py` | MCP 协议层：只注册工具并转发到服务层 |
 | `src/social_mcp/services/auth.py` | 登录、登出态检查与平台列表 |
 | `src/social_mcp/services/posting.py` | 发帖编排：dry run 草稿填入、显式授权发布、媒体与登录校验 |
