@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +20,7 @@ class FakePage:
     def __init__(self) -> None:
         self.closed = False
 
-    def close(self) -> None:
+    async def close(self) -> None:
         self.closed = True
 
 
@@ -26,7 +28,7 @@ class FakeContext:
     def __init__(self) -> None:
         self.pages: list[FakePage] = []
 
-    def new_page(self) -> FakePage:
+    async def new_page(self) -> FakePage:
         page = FakePage()
         self.pages.append(page)
         return page
@@ -49,10 +51,10 @@ class FakeAdapter:
         self.error = error
         self.search_calls: list[tuple[str, int]] = []
 
-    def check_login(self, context: Any, page: Any | None = None) -> bool:
+    async def check_login(self, context: Any, page: Any | None = None) -> bool:
         return self.logged_in
 
-    def search(self, page: Any, query: str, limit: int) -> list[PostRecord]:
+    async def search(self, page: Any, query: str, limit: int) -> list[PostRecord]:
         self.search_calls.append((query, limit))
         if self.error is not None:
             raise self.error
@@ -71,16 +73,24 @@ def _run_search(
     limit: int = 10,
     output_path: str | None = None,
 ) -> tuple[dict[str, Any], FakeContext]:
-    context = FakeContext()
-    monkeypatch.setattr(search, "get_platform", lambda _: adapter)
-    monkeypatch.setattr(search, "ensure_browser", lambda headed=True: _session())
+    async def run() -> tuple[dict[str, Any], FakeContext]:
+        context = FakeContext()
+        monkeypatch.setattr(search, "get_platform", lambda _: adapter)
 
-    @contextlib.contextmanager
-    def fake_connected(_: Session):
-        yield None, context, FakePage()
+        async def fake_ensure_browser(headed: bool = True) -> Session:
+            return _session()
 
-    monkeypatch.setattr(search, "connected", fake_connected)
-    return search.search_posts("x", query, limit, output_path), context
+        monkeypatch.setattr(search, "ensure_browser", fake_ensure_browser)
+
+        @contextlib.asynccontextmanager
+        async def fake_connected(_: Session) -> AsyncIterator[tuple[Any, Any, Any]]:
+            yield None, context, FakePage()
+
+        monkeypatch.setattr(search, "connected", fake_connected)
+        result = await search.search_posts("x", query, limit, output_path)
+        return result, context
+
+    return asyncio.run(run())
 
 
 def test_search_posts_exports_structured_markdown(
@@ -167,19 +177,22 @@ def test_search_posts_supports_existing_directory_output(
 def test_search_posts_validates_query_and_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def fail(*_args: Any, **_kwargs: Any) -> None:
-        raise AssertionError("参数错误时不应启动浏览器")
+    async def run() -> None:
+        def fail(*_args: Any, **_kwargs: Any) -> None:
+            raise AssertionError("参数错误时不应启动浏览器")
 
-    monkeypatch.setattr(search, "get_platform", lambda _: FakeAdapter([]))
-    monkeypatch.setattr(search, "ensure_browser", fail)
-    with pytest.raises(SocialMcpError, match="搜索关键词为空"):
-        search.search_posts("x", "   ")
-    with pytest.raises(SocialMcpError, match="limit 必须是正整数"):
-        search.search_posts("x", "a", 0)
-    with pytest.raises(SocialMcpError, match="limit 必须是正整数"):
-        search.search_posts("x", "a", True)  # type: ignore[arg-type]
-    with pytest.raises(SocialMcpError, match="超过上限"):
-        search.search_posts("x", "a", search.MAX_SEARCH_LIMIT + 1)
+        monkeypatch.setattr(search, "get_platform", lambda _: FakeAdapter([]))
+        monkeypatch.setattr(search, "ensure_browser", fail)
+        with pytest.raises(SocialMcpError, match="搜索关键词为空"):
+            await search.search_posts("x", "   ")
+        with pytest.raises(SocialMcpError, match="limit 必须是正整数"):
+            await search.search_posts("x", "a", 0)
+        with pytest.raises(SocialMcpError, match="limit 必须是正整数"):
+            await search.search_posts("x", "a", True)  # type: ignore[arg-type]
+        with pytest.raises(SocialMcpError, match="超过上限"):
+            await search.search_posts("x", "a", search.MAX_SEARCH_LIMIT + 1)
+
+    asyncio.run(run())
 
 
 def test_search_posts_requires_login(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -190,16 +203,23 @@ def test_search_posts_requires_login(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_search_posts_closes_page_on_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    adapter = FakeAdapter([], error=SocialMcpError("boom"))
-    context = FakeContext()
-    monkeypatch.setattr(search, "get_platform", lambda _: adapter)
-    monkeypatch.setattr(search, "ensure_browser", lambda headed=True: _session())
+    async def run() -> None:
+        adapter = FakeAdapter([], error=SocialMcpError("boom"))
+        context = FakeContext()
+        monkeypatch.setattr(search, "get_platform", lambda _: adapter)
 
-    @contextlib.contextmanager
-    def fake_connected(_: Session):
-        yield None, context, FakePage()
+        async def fake_ensure_browser(headed: bool = True) -> Session:
+            return _session()
 
-    monkeypatch.setattr(search, "connected", fake_connected)
-    with pytest.raises(SocialMcpError, match="boom"):
-        search.search_posts("x", "hello", 1)
-    assert context.pages[0].closed is True
+        monkeypatch.setattr(search, "ensure_browser", fake_ensure_browser)
+
+        @contextlib.asynccontextmanager
+        async def fake_connected(_: Session) -> AsyncIterator[tuple[Any, Any, Any]]:
+            yield None, context, FakePage()
+
+        monkeypatch.setattr(search, "connected", fake_connected)
+        with pytest.raises(SocialMcpError, match="boom"):
+            await search.search_posts("x", "hello", 1)
+        assert context.pages[0].closed is True
+
+    asyncio.run(run())

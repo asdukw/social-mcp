@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import logging
@@ -310,7 +311,7 @@ def _launch(browser: Browser, headed: bool, wait: float = 60.0) -> Session:
     )
 
 
-def ensure_browser(headed: bool = False) -> Session:
+async def ensure_browser(headed: bool = False) -> Session:
     """确保存在一个可用的专用 profile 浏览器实例，并返回它。"""
     browser = detect_browser()
     if browser is None:
@@ -325,7 +326,7 @@ def ensure_browser(headed: bool = False) -> Session:
             _write_state(live)
             return live
         logger.info("运行方式或浏览器变化，重启已有实例")
-        stop_browser()
+        await stop_browser()
 
     logger.info("启动 %s（有窗口=%s，profile=%s）", browser.label, headed, browser.profile_dir)
     session = _launch(browser, headed)
@@ -334,26 +335,27 @@ def ensure_browser(headed: bool = False) -> Session:
     return session
 
 
-def stop_browser() -> bool:
+async def stop_browser() -> bool:
     """关闭后台浏览器实例，登录态保留在 profile 中。"""
     session = current_session()
     if session is None:
         _clear_state()
         return False
 
-    from playwright.sync_api import sync_playwright
+    from playwright.async_api import async_playwright
 
     try:
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.connect_over_cdp(session.ws_url, timeout=20000)
-            browser.new_browser_cdp_session().send("Browser.close")
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.connect_over_cdp(session.ws_url, timeout=20000)
+            cdp_session = await browser.new_browser_cdp_session()
+            await cdp_session.send("Browser.close")
     except Exception as exc:
         logger.warning("关闭浏览器失败：%s", exc)
         return False
 
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline and _probe(session.port, timeout=1.0) is not None:
-        time.sleep(0.25)
+        await asyncio.sleep(0.25)
     with contextlib.suppress(OSError):
         (session.browser.profile_dir / PORT_FILE_NAME).unlink(missing_ok=True)
     _clear_state()
@@ -372,12 +374,12 @@ def _ensure_loopback_no_proxy() -> None:
     os.environ["no_proxy"] = value
 
 
-def connect(playwright, session: Session):
+async def connect(playwright, session: Session):
     """作为 CDP 客户端接入后台浏览器，返回 ``(browser, context, page)``。"""
     _ensure_loopback_no_proxy()
-    browser = playwright.chromium.connect_over_cdp(session.ws_url, timeout=60000)
-    context = browser.contexts[0] if browser.contexts else browser.new_context()
-    page = context.pages[0] if context.pages else context.new_page()
+    browser = await playwright.chromium.connect_over_cdp(session.ws_url, timeout=60000)
+    context = browser.contexts[0] if browser.contexts else await browser.new_context()
+    page = context.pages[0] if context.pages else await context.new_page()
     return browser, context, page
 
 

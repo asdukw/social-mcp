@@ -9,7 +9,7 @@ from typing import Any
 from ..browser.launcher import current_session, ensure_browser
 from ..errors import SocialMcpError
 from ..platforms import get_platform
-from .runtime import RUNTIME_LOCK, connected, find_platform_page
+from .runtime import connected, find_platform_page, runtime_lock
 
 
 def _resolve_media_paths(media_paths: list[str] | None) -> list[Path]:
@@ -36,7 +36,7 @@ def _resolve_media_paths(media_paths: list[str] | None) -> list[Path]:
     return resolved
 
 
-def prepare_post(
+async def prepare_post(
     platform_id: str,
     text: str = "",
     media_paths: list[str] | None = None,
@@ -61,9 +61,9 @@ def prepare_post(
             "请先调用 prepare_post 填入内容，或提供 text/media_paths 后传入 dry_run=false",
         )
 
-    with RUNTIME_LOCK:
+    async with runtime_lock():
         if dry_run or has_input:
-            session = ensure_browser(headed=True)
+            session = await ensure_browser(headed=True)
         else:
             live = current_session()
             if live is None:
@@ -73,22 +73,22 @@ def prepare_post(
                 )
             session = live
 
-        with connected(session) as (_, context, _):
-            if not adapter.check_login(context):
+        async with connected(session) as (_, context, _):
+            if not await adapter.check_login(context):
                 raise SocialMcpError(
                     f"尚未登录 {adapter.label}，无法进行发帖操作",
                     f'请先调用 open_login(platform="{adapter.id}") 完成登录后重试',
                 )
             page = find_platform_page(context, adapter)
             if page is None:
-                page = context.new_page()
+                page = await context.new_page()
 
-            draft = adapter.prepare_draft(page, text, media) if has_input else None
+            draft = await adapter.prepare_draft(page, text, media) if has_input else None
             if not dry_run:
-                adapter.publish_draft(page)
+                await adapter.publish_draft(page)
 
             with contextlib.suppress(Exception):
-                page.bring_to_front()
+                await page.bring_to_front()
             page_url = page.url
 
         if dry_run:

@@ -13,7 +13,7 @@ from ..browser.launcher import (
 )
 from ..errors import SocialMcpError
 from ..platforms import get_platform, list_platforms
-from .runtime import RUNTIME_LOCK, connected, find_platform_page
+from .runtime import connected, find_platform_page, runtime_lock
 
 _NAVIGATION_TIMEOUT_MS = 45_000
 
@@ -35,13 +35,13 @@ def platforms_payload() -> dict[str, Any]:
     }
 
 
-def open_login(platform_id: str) -> dict[str, Any]:
+async def open_login(platform_id: str) -> dict[str, Any]:
     """打开有窗口的浏览器并定位到平台登录页；同时返回可手动打开的授权 URL。"""
     adapter = get_platform(platform_id)
     auth_url = adapter.login_url
-    with RUNTIME_LOCK:
+    async with runtime_lock():
         try:
-            session = ensure_browser(headed=True)
+            session = await ensure_browser(headed=True)
         except SocialMcpError as exc:
             return {
                 "platform": adapter.id,
@@ -58,12 +58,12 @@ def open_login(platform_id: str) -> dict[str, Any]:
 
         warning: str | None = None
         try:
-            with connected(session) as (_, context, _):
+            async with connected(session) as (_, context, _):
                 page = find_platform_page(context, adapter)
                 created = page is None
                 if page is None:
-                    page = context.new_page()
-                logged_in_before = adapter.check_login(context, page)
+                    page = await context.new_page()
+                logged_in_before = await adapter.check_login(context, page)
 
                 current_url = page.url
                 if logged_in_before:
@@ -85,7 +85,7 @@ def open_login(platform_id: str) -> dict[str, Any]:
 
                 if should_navigate:
                     try:
-                        page.goto(
+                        await page.goto(
                             target,
                             wait_until="domcontentloaded",
                             timeout=_NAVIGATION_TIMEOUT_MS,
@@ -94,7 +94,7 @@ def open_login(platform_id: str) -> dict[str, Any]:
                         warning = f"页面加载未完成：{exc}"
 
                 with contextlib.suppress(Exception):
-                    page.bring_to_front()
+                    await page.bring_to_front()
 
                 logged_in = logged_in_before
                 page_url = page.url
@@ -143,10 +143,10 @@ def open_login(platform_id: str) -> dict[str, Any]:
         }
 
 
-def check_login(platform_id: str) -> dict[str, Any]:
+async def check_login(platform_id: str) -> dict[str, Any]:
     """检查平台登录态；没有运行中的浏览器时用临时无窗口实例读取 profile。"""
     adapter = get_platform(platform_id)
-    with RUNTIME_LOCK:
+    async with runtime_lock():
         live = current_session()
         checked_with = "running_browser"
         browser_label: str
@@ -154,18 +154,18 @@ def check_login(platform_id: str) -> dict[str, Any]:
         if live is not None:
             browser_label = live.browser.label
             profile = str(live.browser.profile_dir)
-            with connected(live) as (_, context, _):
-                logged_in = adapter.check_login(context)
+            async with connected(live) as (_, context, _):
+                logged_in = await adapter.check_login(context)
         else:
             checked_with = "temporary_headless"
-            session = ensure_browser(headed=False)
+            session = await ensure_browser(headed=False)
             browser_label = session.browser.label
             profile = str(session.browser.profile_dir)
             try:
-                with connected(session) as (_, context, _):
-                    logged_in = adapter.check_login(context)
+                async with connected(session) as (_, context, _):
+                    logged_in = await adapter.check_login(context)
             finally:
-                stop_browser()
+                await stop_browser()
 
         return {
             "platform": adapter.id,

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import os
-import threading
-from collections.abc import Iterator
+import weakref
+from collections.abc import AsyncIterator
 from typing import Any
 
 from .. import config
@@ -19,16 +20,28 @@ from ..browser.launcher import (
 from ..errors import SocialMcpError
 from ..platforms import PlatformAdapter
 
-RUNTIME_LOCK = threading.RLock()
+_RUNTIME_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
 
 
-@contextlib.contextmanager
-def connected(session: Session) -> Iterator[tuple[Any, Any, Any]]:
+def runtime_lock() -> asyncio.Lock:
+    """返回当前事件循环对应的串行锁，避免跨事件循环绑定。"""
+    loop = asyncio.get_running_loop()
+    lock = _RUNTIME_LOCKS.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _RUNTIME_LOCKS[loop] = lock
+    return lock
+
+
+@contextlib.asynccontextmanager
+async def connected(session: Session) -> AsyncIterator[tuple[Any, Any, Any]]:
     """接入后台浏览器；退出时只断开 CDP 客户端，不关闭浏览器进程。"""
-    from playwright.sync_api import sync_playwright
+    from playwright.async_api import async_playwright
 
-    with sync_playwright() as playwright:
-        browser, context, page = connect(playwright, session)
+    async with async_playwright() as playwright:
+        browser, context, page = await connect(playwright, session)
         yield browser, context, page
 
 
@@ -68,10 +81,10 @@ def browser_status() -> dict[str, Any]:
     }
 
 
-def close_browser() -> dict[str, Any]:
+async def close_browser() -> dict[str, Any]:
     """关闭后台浏览器；profile 与登录态保留。"""
-    with RUNTIME_LOCK:
-        closed = stop_browser()
+    async with runtime_lock():
+        closed = await stop_browser()
         return {
             "closed": closed,
             "message": (

@@ -89,7 +89,7 @@
 - 默认 Markdown 输出到 `~/.social-mcp/exports/<platform>-<时间戳>-<关键词>.md`；`output_path` 可指定文件或已存在的目录。
 - Markdown 包含 YAML front matter 与每条帖子的独立小节，便于人类阅读和后续程序解析。
 - X 抓取搜索结果中的推文正文与互动数据；小红书抓取搜索结果卡片中的标题、作者、互动数据、封面与链接，不额外打开笔记详情页。
-- 滚动加载与按钮点击采用随机停顿、分段滚动与带轨迹移动，避免固定机械节奏；不会自动绕过验证码或自动重试发布。
+- 类人交互由 myuri 提供：鼠标轨迹、点击、粘贴与滚轮加载采用随机停顿和分段滚动，避免固定机械节奏；不会自动绕过验证码或自动重试发布。
 - 页面返回 403/429 或出现验证码挑战时直接报错并提示人工处理，不返回原始页面 HTML。
 
 搜索实现位于 `src/social_mcp/platforms/x.py`、`src/social_mcp/platforms/xiaohongshu.py` 与 `src/social_mcp/services/search.py`。
@@ -101,6 +101,7 @@
 - **分离进程与端口自发现**：浏览器以分离进程启动，通过 `--remote-debugging-port=0` 让 Chromium 自选端口；实际端口从 profile 下的 `DevToolsActivePort` 读取。
 - **登录态持久化**：cookie 保存在专用 profile 中。Chrome 与 Edge 使用不同子目录，切换浏览器不会共享登录态。
 - **敏感数据**：profile 内含登录 cookie，不要复制、提交或外传。工具返回不包含任何 cookie 值。
+- **类人交互依赖**：浏览器运行时使用 async Playwright 客户端，类人输入层使用 `myuri`（LGPL-3.0-or-later，独立安装的第三方依赖）；服务本体仍为 MIT 许可。
 
 ## 风控与行为约定
 

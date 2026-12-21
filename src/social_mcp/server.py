@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import asyncio
+import inspect
 from typing import Any
 
 from mcp.server import MCPServer
@@ -28,7 +28,10 @@ mcp = MCPServer(
 
 async def _call_service(func, *args):
     try:
-        return await asyncio.to_thread(func, *args)
+        result = func(*args)
+        if inspect.isawaitable(result):
+            result = await result
+        return result
     except SocialMcpError as exc:
         raise ToolError(str(exc)) from exc
 

@@ -15,7 +15,7 @@ from ..errors import SocialMcpError
 from ..models import PostRecord
 from ..platforms import get_platform
 from ..platforms.base import PlatformAdapter
-from .runtime import RUNTIME_LOCK, connected
+from .runtime import connected, runtime_lock
 
 MAX_SEARCH_LIMIT = 50
 
@@ -79,7 +79,7 @@ def _render_markdown(
     return "\n".join(lines).rstrip() + "\n"
 
 
-def search_posts(
+async def search_posts(
     platform_id: str,
     query: str,
     limit: int = 10,
@@ -108,20 +108,20 @@ def search_posts(
     else:
         output = config.exports_dir() / filename
 
-    with RUNTIME_LOCK:
-        session = ensure_browser(headed=True)
-        with connected(session) as (_, context, _):
-            if not adapter.check_login(context):
+    async with runtime_lock():
+        session = await ensure_browser(headed=True)
+        async with connected(session) as (_, context, _):
+            if not await adapter.check_login(context):
                 raise SocialMcpError(
                     f"尚未登录 {adapter.label}，无法执行搜索",
                     f'请先调用 open_login(platform="{adapter.id}") 完成登录后重试',
                 )
-            page = context.new_page()
+            page = await context.new_page()
             try:
-                posts = adapter.search(page, query, limit)
+                posts = await adapter.search(page, query, limit)
             finally:
                 with contextlib.suppress(Exception):
-                    page.close()
+                    await page.close()
 
     markdown = _render_markdown(adapter, query, limit, posts, generated_at)
     try:

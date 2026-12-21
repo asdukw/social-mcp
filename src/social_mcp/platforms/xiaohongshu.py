@@ -8,7 +8,7 @@ import time
 from typing import Any
 from urllib.parse import urlencode
 
-from ..browser.humanize import human_scroll, pause
+from ..browser.actions import PageActions, pause
 from ..errors import SocialMcpError
 from ..models import PostRecord
 from .base import Platform, PlatformAdapter
@@ -162,9 +162,9 @@ _STATE_JS = """() => {
 }"""
 
 
-def _extract_search_posts(page: Any) -> list[PostRecord]:
+async def _extract_search_posts(page: Any) -> list[PostRecord]:
     try:
-        raw = page.evaluate(_SEARCH_EXTRACT_JS)
+        raw = await page.evaluate(_SEARCH_EXTRACT_JS)
     except Exception:
         return []
     if not isinstance(raw, str) or not raw:
@@ -206,22 +206,22 @@ def _extract_search_posts(page: Any) -> list[PostRecord]:
 class XiaohongshuAdapter(PlatformAdapter):
     platform = XHS_PLATFORM
 
-    def search(self, page: Any, query: str, limit: int) -> list[PostRecord]:
+    async def search(self, page: Any, query: str, limit: int) -> list[PostRecord]:
         url = "https://www.xiaohongshu.com/search_result?" + urlencode(
             {"keyword": query, "source": "web_search_result_notes"}
         )
         try:
-            response = page.goto(url, wait_until="domcontentloaded", timeout=45_000)
+            response = await page.goto(url, wait_until="domcontentloaded", timeout=45_000)
         except Exception as exc:
             raise SocialMcpError(
                 f"打开小红书搜索页失败：{exc}",
                 "检查网络或代理后重试 search_posts",
             ) from exc
-        self.raise_if_blocked(page, response, "搜索")
+        await self.raise_if_blocked(page, response, "搜索")
         if (
             self.is_login_like(page.url)
             or self.is_error_like(page.url)
-            or self._login_modal_visible(page)
+            or await self._login_modal_visible(page)
         ):
             raise SocialMcpError(
                 f"{self.label} 登录态已失效或需要登录，无法执行搜索",
@@ -230,54 +230,57 @@ class XiaohongshuAdapter(PlatformAdapter):
 
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
-            if _extract_search_posts(page):
+            if await _extract_search_posts(page):
                 break
-            with contextlib.suppress(Exception):
-                pause(page, 300, 550)
+            await pause(page, 300, 550)
 
-        collected: list[PostRecord] = []
-        seen: set[str] = set()
-        stale_rounds = 0
-        for _ in range(30):
-            added = 0
-            for record in _extract_search_posts(page):
-                key = record.post_id or record.url
-                if key and key not in seen:
-                    seen.add(key)
-                    collected.append(record)
-                    added += 1
-                    if len(collected) >= limit:
-                        return collected[:limit]
-            stale_rounds = stale_rounds + 1 if added == 0 else 0
-            if stale_rounds >= 6:
-                break
-            with contextlib.suppress(Exception):
-                human_scroll(page, direction=1, distance=1400)
-        return collected[:limit]
+        actions = PageActions(page)
+        try:
+            collected: list[PostRecord] = []
+            seen: set[str] = set()
+            stale_rounds = 0
+            for _ in range(30):
+                added = 0
+                for record in await _extract_search_posts(page):
+                    key = record.post_id or record.url
+                    if key and key not in seen:
+                        seen.add(key)
+                        collected.append(record)
+                        added += 1
+                        if len(collected) >= limit:
+                            return collected[:limit]
+                stale_rounds = stale_rounds + 1 if added == 0 else 0
+                if stale_rounds >= 6:
+                    break
+                with contextlib.suppress(Exception):
+                    await actions.scroll_page(distance=1400)
+            return collected[:limit]
+        finally:
+            await actions.dispose()
 
-    def _login_modal_visible(self, page: Any) -> bool:
+    async def _login_modal_visible(self, page: Any) -> bool:
         for selector in (".login-container", ".login-modal"):
             try:
                 locator = page.locator(selector).first
-                if locator.count() > 0 and locator.is_visible():
+                if await locator.count() > 0 and await locator.is_visible():
                     return True
             except Exception:
                 continue
         return False
 
-    def check_login(self, context: Any, page: Any | None = None) -> bool:
+    async def check_login(self, context: Any, page: Any | None = None) -> bool:
         temporary = page is None
-        target = context.new_page() if page is None else page
+        target = await context.new_page() if page is None else page
         try:
-            return self._check_login_on_page(target)
+            return await self._check_login_on_page(target)
         finally:
             if temporary:
                 with contextlib.suppress(Exception):
-                    target.close()
+                    await target.close()
 
-    def _check_login_on_page(self, page: Any) -> bool:
+    async def _check_login_on_page(self, page: Any) -> bool:
         try:
-            page.goto(
+            await page.goto(
                 self.home_url,
                 wait_until="domcontentloaded",
                 timeout=45_000,
@@ -288,24 +291,24 @@ class XiaohongshuAdapter(PlatformAdapter):
             return False
 
         with contextlib.suppress(Exception):
-            page.wait_for_function(
+            await page.wait_for_function(
                 "() => Boolean(window.__INITIAL_STATE__ && window.__INITIAL_STATE__.user)",
                 timeout=8000,
             )
 
         value: Any = None
         with contextlib.suppress(Exception):
-            value = page.evaluate(_STATE_JS)
+            value = await page.evaluate(_STATE_JS)
         if isinstance(value, bool):
             return value
 
         # 页面状态结构改版时的 DOM 兜底
         try:
             for selector in (".login-container", ".qrcode-img", ".login-btn"):
-                if page.locator(selector).first.is_visible():
+                if await page.locator(selector).first.is_visible():
                     return False
             for selector in (".side-bar .user", ".user-avatar", ".right-box .user", ".nav-user"):
-                if page.locator(selector).first.is_visible():
+                if await page.locator(selector).first.is_visible():
                     return True
         except Exception:
             pass
