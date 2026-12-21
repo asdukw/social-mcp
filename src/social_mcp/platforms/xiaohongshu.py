@@ -8,6 +8,7 @@ import time
 from typing import Any
 from urllib.parse import urlencode
 
+from ..browser.humanize import human_scroll, pause
 from ..errors import SocialMcpError
 from ..models import PostRecord
 from .base import Platform, PlatformAdapter
@@ -210,12 +211,13 @@ class XiaohongshuAdapter(PlatformAdapter):
             {"keyword": query, "source": "web_search_result_notes"}
         )
         try:
-            page.goto(url, wait_until="domcontentloaded", timeout=45_000)
+            response = page.goto(url, wait_until="domcontentloaded", timeout=45_000)
         except Exception as exc:
             raise SocialMcpError(
                 f"打开小红书搜索页失败：{exc}",
                 "检查网络或代理后重试 search_posts",
             ) from exc
+        self.raise_if_blocked(page, response, "搜索")
         if (
             self.is_login_like(page.url)
             or self.is_error_like(page.url)
@@ -231,7 +233,7 @@ class XiaohongshuAdapter(PlatformAdapter):
             if _extract_search_posts(page):
                 break
             with contextlib.suppress(Exception):
-                page.wait_for_timeout(400)
+                pause(page, 300, 550)
 
         collected: list[PostRecord] = []
         seen: set[str] = set()
@@ -250,9 +252,7 @@ class XiaohongshuAdapter(PlatformAdapter):
             if stale_rounds >= 6:
                 break
             with contextlib.suppress(Exception):
-                page.mouse.wheel(0, 1400)
-            with contextlib.suppress(Exception):
-                page.wait_for_timeout(1800)
+                human_scroll(page, direction=1, distance=1400)
         return collected[:limit]
 
     def _login_modal_visible(self, page: Any) -> bool:

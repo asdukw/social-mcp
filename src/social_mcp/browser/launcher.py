@@ -32,7 +32,6 @@ IS_MACOS = sys.platform == "darwin"
 
 logger = logging.getLogger("social_mcp.browser")
 PORT_FILE_NAME = "DevToolsActivePort"
-_STEALTH_JS = 'Object.defineProperty(navigator, "webdriver", {get: () => undefined});'
 
 
 @dataclass(frozen=True, slots=True)
@@ -378,7 +377,6 @@ def connect(playwright, session: Session):
     _ensure_loopback_no_proxy()
     browser = playwright.chromium.connect_over_cdp(session.ws_url, timeout=60000)
     context = browser.contexts[0] if browser.contexts else browser.new_context()
-    context.add_init_script(_STEALTH_JS)
     page = context.pages[0] if context.pages else context.new_page()
     return browser, context, page
 

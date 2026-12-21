@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
+from ..browser.humanize import human_click, human_scroll, pause
 from ..errors import SocialMcpError
 from ..models import PostRecord
 from .base import DraftResult, Platform, PlatformAdapter
@@ -164,19 +165,21 @@ def _fill_composer(page: Any, locator: Any, kind: str, text: str) -> None:
         return
 
     try:
-        locator.click()
+        human_click(page, locator)
     except Exception as exc:
         raise SocialMcpError(
             "无法操作 X 发帖编辑器",
             f"编辑器可能被弹窗或验证码遮挡：{exc}",
         ) from exc
+    pause(page, 120, 320)
 
     with contextlib.suppress(Exception):
         locator.fill(text)
+    pause(page, 100, 260)
     actual = _read_composer_text(locator, kind)
     if actual != expected:
         with contextlib.suppress(Exception):
-            locator.click()
+            human_click(page, locator)
             select_all = "Meta+A" if sys.platform == "darwin" else "Control+A"
             page.keyboard.press(select_all)
             page.keyboard.insert_text(text)
@@ -305,12 +308,13 @@ class XAdapter(PlatformAdapter):
     def search(self, page: Any, query: str, limit: int) -> list[PostRecord]:
         url = "https://x.com/search?" + urlencode({"q": query, "src": "typed_query", "f": "live"})
         try:
-            page.goto(url, wait_until="domcontentloaded", timeout=45_000)
+            response = page.goto(url, wait_until="domcontentloaded", timeout=45_000)
         except Exception as exc:
             raise SocialMcpError(
                 f"打开 X 搜索页失败：{exc}",
                 "检查网络或代理后重试 search_posts",
             ) from exc
+        self.raise_if_blocked(page, response, "搜索")
         if self.is_login_like(page.url):
             raise SocialMcpError(
                 f"{self.label} 登录态已失效，无法执行搜索",
@@ -319,6 +323,7 @@ class XAdapter(PlatformAdapter):
 
         with contextlib.suppress(Exception):
             page.wait_for_selector('article[data-testid="tweet"]', timeout=12_000)
+        pause(page, 600, 1300)
 
         collected: list[PostRecord] = []
         seen: set[str] = set()
@@ -337,9 +342,7 @@ class XAdapter(PlatformAdapter):
             if stale_rounds >= 6:
                 break
             with contextlib.suppress(Exception):
-                page.mouse.wheel(0, 1400)
-            with contextlib.suppress(Exception):
-                page.wait_for_timeout(1800)
+                human_scroll(page, direction=1, distance=1400)
         return collected[:limit]
 
     def prepare_draft(self, page: Any, text: str, media_paths: Sequence[Path]) -> DraftResult:
@@ -381,8 +384,9 @@ class XAdapter(PlatformAdapter):
             )
 
         button = _find_post_button(page)
+        pause(page, 250, 700)
         try:
-            button.click()
+            human_click(page, button)
         except Exception as exc:
             raise SocialMcpError(
                 "点击发帖按钮失败",
@@ -409,7 +413,7 @@ class XAdapter(PlatformAdapter):
                 return locator, kind, selector
 
         try:
-            page.goto(
+            response = page.goto(
                 compose_url,
                 wait_until="domcontentloaded",
                 timeout=45_000,
@@ -419,6 +423,7 @@ class XAdapter(PlatformAdapter):
                 f"打开发帖页失败：{exc}",
                 "检查网络或代理后重试 prepare_post",
             ) from exc
+        self.raise_if_blocked(page, response, "打开发帖编辑器")
         if self.is_login_like(page.url):
             raise SocialMcpError(
                 f"{self.label} 登录态已失效，无法打开发帖编辑器",
@@ -429,12 +434,16 @@ class XAdapter(PlatformAdapter):
         if locator is not None and kind is not None and selector is not None:
             return locator, kind, selector
 
-        with contextlib.suppress(Exception):
-            page.goto(
+        try:
+            home_response = page.goto(
                 self.home_url,
                 wait_until="domcontentloaded",
                 timeout=45_000,
             )
+        except Exception:
+            home_response = None
+        if home_response is not None:
+            self.raise_if_blocked(page, home_response, "打开发帖编辑器")
         for button_selector in _COMPOSE_BUTTON_SELECTORS:
             try:
                 button = page.locator(button_selector).first

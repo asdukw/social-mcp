@@ -11,6 +11,39 @@ from urllib.parse import urlparse
 
 from ..models import PostRecord
 
+_BLOCKED_STATUS_CODES = {403, 429}
+_CHALLENGE_SELECTORS: tuple[str, ...] = (
+    'iframe[src*="challenges.cloudflare.com"]',
+    'iframe[src*="arkose"]',
+    'iframe[title*="captcha" i]',
+    'iframe[src*="captcha"]',
+    "#challenge-running",
+    "#challenge-form",
+    '[data-testid="arkose_iframe"]',
+    '[id*="captcha"]',
+)
+
+
+def _challenge_visible(page: Any) -> bool:
+    for selector in _CHALLENGE_SELECTORS:
+        try:
+            locator = page.locator(selector).first
+            if locator.count() > 0 and locator.is_visible():
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def blocked_reason(page: Any, response: Any = None) -> str | None:
+    """返回页面被限流或人机验证拦截的原因；未命中返回 None。"""
+    status = getattr(response, "status", None)
+    if isinstance(status, int) and not isinstance(status, bool) and status in _BLOCKED_STATUS_CODES:
+        return f"HTTP {status}"
+    if _challenge_visible(page):
+        return "页面出现人机验证或风控挑战"
+    return None
+
 
 @dataclass(frozen=True, slots=True)
 class Platform:
@@ -101,6 +134,19 @@ class PlatformAdapter:
 
     def is_error_like(self, url: str) -> bool:
         return self.platform.is_error_like(url)
+
+    def raise_if_blocked(self, page: Any, response: Any = None, action: str = "执行操作") -> None:
+        """命中 403/429 或验证码挑战时直接报错，不做自动绕过或重试。"""
+        from ..errors import SocialMcpError
+
+        reason = blocked_reason(page, response)
+        if reason is None:
+            return
+        raise SocialMcpError(
+            f"{self.label} {action}时被风控拦截（{reason}）",
+            "请先在浏览器窗口手动完成验证或稍后再试；确认网络出口与登录态，"
+            "并降低搜索 limit。工具不会自动绕过验证码或自动重试。",
+        )
 
     def check_login(self, context: Any, page: Any | None = None) -> bool:
         """检查登录态；需要页面的平台可在内部创建并关闭临时页面。"""
