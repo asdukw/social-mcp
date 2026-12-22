@@ -284,12 +284,12 @@ class XiaohongshuAdapter(PlatformAdapter):
                 await actions.type(search_selector, query)
                 await pause(page, 180, 420)
                 await actions.press("Enter")
-                deadline = time.monotonic() + 12
+                deadline = time.monotonic() + 5
                 while time.monotonic() < deadline:
                     self._raise_if_network_risk(page.url)
-                    if "/search_result" in page.url or await _extract_search_posts(page):
+                    if "/search_result" in page.url:
                         return
-                    await pause(page, 300, 550)
+                    await pause(page, 250, 500)
             except SocialMcpError:
                 raise
             except Exception:
