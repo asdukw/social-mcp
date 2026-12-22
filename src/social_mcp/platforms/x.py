@@ -8,7 +8,7 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 from ..browser.actions import PageActions, pause
 from ..errors import SocialMcpError
@@ -304,6 +304,11 @@ async def _extract_search_posts(page: Any) -> list[PostRecord]:
 
 class XAdapter(PlatformAdapter):
     platform = X_PLATFORM
+
+    def can_reuse_for_search(self, url: str) -> bool:
+        if not self.matches_url(url) or self.is_error_like(url) or self.is_login_like(url):
+            return False
+        return urlparse(url).path.startswith("/search")
 
     async def check_login(self, context: Any, page: Any | None = None) -> bool:
         cookies = await context.cookies()

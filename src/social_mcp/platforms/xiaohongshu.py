@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import time
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from ..browser.actions import PageActions, pause
-from ..errors import SocialMcpError
+from ..errors import RiskControlError, SocialMcpError
 from ..models import PostRecord
 from .base import Platform, PlatformAdapter
+
+logger = logging.getLogger("social_mcp.platforms.xiaohongshu")
 
 XHS_PLATFORM = Platform(
     id="xiaohongshu",
@@ -249,13 +252,19 @@ async def _extract_search_posts(page: Any) -> list[PostRecord]:
 class XiaohongshuAdapter(PlatformAdapter):
     platform = XHS_PLATFORM
 
+    def can_reuse_for_search(self, url: str) -> bool:
+        if not self.matches_url(url) or self.is_error_like(url) or self.is_login_like(url):
+            return False
+        path = urlparse(url).path
+        return path == "/explore" or path.startswith("/search_result")
+
     def _raise_if_network_risk(self, url: str) -> None:
         info = _network_risk_info(url)
         if info is None:
             return
         code, message = info
         detail = f"（错误码 {code}）" if code else ""
-        raise SocialMcpError(
+        raise RiskControlError(
             f"小红书触发网络风控{detail}：{message or '当前网络存在风险'}",
             "这是出口 IP 或网络层拦截，继续重试或更换浏览器指纹无效；"
             "请切换到手机热点或干净代理，等待一段时间后再试。",
@@ -295,6 +304,7 @@ class XiaohongshuAdapter(PlatformAdapter):
             except Exception:
                 pass
             self._raise_if_network_risk(page.url)
+            logger.info("小红书首页搜索框未跳转搜索结果页，回退到搜索页 URL")
 
         url = "https://www.xiaohongshu.com/search_result?" + urlencode(
             {"keyword": query, "source": "web_search_result_notes"}
@@ -375,14 +385,15 @@ class XiaohongshuAdapter(PlatformAdapter):
                     await target.close()
 
     async def _check_login_on_page(self, page: Any) -> bool:
-        try:
-            await page.goto(
-                self.home_url,
-                wait_until="domcontentloaded",
-                timeout=45_000,
-            )
-        except Exception:
-            return False
+        if not page.url.startswith(self.home_url):
+            try:
+                await page.goto(
+                    self.home_url,
+                    wait_until="domcontentloaded",
+                    timeout=45_000,
+                )
+            except Exception:
+                return False
         self._raise_if_network_risk(page.url)
         if self.is_error_like(page.url) or self.is_login_like(page.url):
             return False

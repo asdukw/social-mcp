@@ -11,13 +11,14 @@ from typing import Any
 import pytest
 
 from social_mcp.browser.launcher import Browser, Session
-from social_mcp.errors import SocialMcpError
+from social_mcp.errors import RiskControlError, SocialMcpError
 from social_mcp.models import PostRecord
 from social_mcp.services import search
 
 
 class FakePage:
-    def __init__(self) -> None:
+    def __init__(self, url: str = "about:blank") -> None:
+        self.url = url
         self.closed = False
 
     async def close(self) -> None:
@@ -63,6 +64,14 @@ class FakeAdapter:
 
 def _session() -> Session:
     return Session(Browser("chrome", Path("C:/fake/chrome.exe")), 9222, "ws://fake", True)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SOCIAL_MCP_HOME", str(tmp_path))
+    monkeypatch.setenv("SOCIAL_MCP_SEARCH_MIN_INTERVAL", "0")
+    monkeypatch.setenv("SOCIAL_MCP_SEARCH_HOURLY_LIMIT", "100")
+    monkeypatch.setenv("SOCIAL_MCP_SEARCH_DAILY_LIMIT", "100")
 
 
 def _run_search(
@@ -128,7 +137,7 @@ def test_search_posts_exports_structured_markdown(
     assert result["posts"][0]["author"] == "Alice"
     assert result["posts"][0]["metrics"]["like"] == "12 likes"
     assert result["posts"][0]["text"] == "Hello world\nsecond line"
-    assert context.pages[0].closed is True
+    assert context.pages[0].closed is False
     assert adapter.search_calls == [("coffee tips", 2)]
 
     markdown_path = Path(result["markdown_path"])
@@ -223,3 +232,50 @@ def test_search_posts_closes_page_on_error(monkeypatch: pytest.MonkeyPatch) -> N
         assert context.pages[0].closed is True
 
     asyncio.run(run())
+
+
+def test_search_posts_reuses_cached_result_without_browser(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    adapter = FakeAdapter(
+        [PostRecord(platform="x", post_id="1", url="https://x.com/a/status/1", text="hello")]
+    )
+    first, _ = _run_search(monkeypatch, adapter)
+    assert first["cached"] is False
+
+    async def fail(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("命中缓存时不应启动浏览器")
+
+    monkeypatch.setattr(search, "ensure_browser", fail)
+    second = asyncio.run(search.search_posts("x", "咖啡", 10))
+    assert second["cached"] is True
+    assert second["count"] == 1
+    assert adapter.search_calls == [("咖啡", 10)]
+
+
+def test_search_posts_enters_cooldown_after_risk_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    adapter = FakeAdapter([], error=RiskControlError("触发网络风控"))
+    with pytest.raises(RiskControlError):
+        _run_search(monkeypatch, adapter, query="第一")
+
+    async def fail(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("冷却期内不应启动浏览器")
+
+    monkeypatch.setattr(search, "ensure_browser", fail)
+    with pytest.raises(SocialMcpError, match="风控冷却"):
+        asyncio.run(search.search_posts("x", "第二", 1))
+
+
+def test_find_reusable_search_page_uses_adapter_predicate() -> None:
+    class ReuseAdapter:
+        def can_reuse_for_search(self, url: str) -> bool:
+            return "/search_result" in url
+
+    context = FakeContext()
+    home = FakePage("https://www.xiaohongshu.com/explore")
+    result_page = FakePage("https://www.xiaohongshu.com/search_result?keyword=x")
+    context.pages = [home, result_page]
+    found = search.find_reusable_search_page(context, ReuseAdapter())
+    assert found is result_page

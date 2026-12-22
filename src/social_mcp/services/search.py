@@ -11,10 +11,11 @@ from typing import Any
 
 from .. import config
 from ..browser.launcher import ensure_browser
-from ..errors import SocialMcpError
+from ..errors import RiskControlError, SocialMcpError
 from ..models import PostRecord
 from ..platforms import get_platform
 from ..platforms.base import PlatformAdapter
+from . import limits
 from .runtime import connected, runtime_lock
 
 MAX_SEARCH_LIMIT = 50
@@ -79,6 +80,20 @@ def _render_markdown(
     return "\n".join(lines).rstrip() + "\n"
 
 
+def find_reusable_search_page(context: Any, adapter: Any) -> Any | None:
+    """查找可复用的搜索标签页，避免每次搜索新建并关闭标签。"""
+    matcher = getattr(adapter, "can_reuse_for_search", None)
+    if not callable(matcher):
+        return None
+    for page in context.pages:
+        try:
+            if callable(matcher) and matcher(str(page.url)):
+                return page
+        except Exception:
+            continue
+    return None
+
+
 async def search_posts(
     platform_id: str,
     query: str,
@@ -108,20 +123,37 @@ async def search_posts(
     else:
         output = config.exports_dir() / filename
 
+    cached = False
     async with runtime_lock():
-        session = await ensure_browser(headed=True)
-        async with connected(session) as (_, context, _):
-            page = await context.new_page()
-            try:
-                if not await adapter.check_login(context, page):
-                    raise SocialMcpError(
-                        f"尚未登录 {adapter.label}，无法执行搜索",
-                        f'请先调用 open_login(platform="{adapter.id}") 完成登录后重试',
-                    )
-                posts = await adapter.search(page, query, limit)
-            finally:
-                with contextlib.suppress(Exception):
-                    await page.close()
+        cached_posts = limits.get_cached_search(adapter.id, query, limit)
+        if cached_posts is not None:
+            posts = cached_posts
+            cached = True
+        else:
+            limits.check_search_allowed(adapter.id)
+            session = await ensure_browser(headed=True)
+            limits.record_search(adapter.id)
+            async with connected(session) as (_, context, _):
+                page = find_reusable_search_page(context, adapter)
+                if page is None:
+                    page = await context.new_page()
+                try:
+                    if not await adapter.check_login(context, page):
+                        raise SocialMcpError(
+                            f"尚未登录 {adapter.label}，无法执行搜索",
+                            f'请先调用 open_login(platform="{adapter.id}") 完成登录后重试',
+                        )
+                    posts = await adapter.search(page, query, limit)
+                except RiskControlError as exc:
+                    limits.record_cooldown(adapter.id, str(exc))
+                    with contextlib.suppress(Exception):
+                        await page.close()
+                    raise
+                except Exception:
+                    with contextlib.suppress(Exception):
+                        await page.close()
+                    raise
+            limits.store_cached_search(adapter.id, query, limit, posts)
 
     markdown = _render_markdown(adapter, query, limit, posts, generated_at)
     try:
@@ -142,5 +174,10 @@ async def search_posts(
         "posts": [post.to_dict() for post in posts],
         "markdown_path": str(output),
         "generated_at": generated_at,
-        "message": f"已搜索到 {len(posts)} 条帖子，并保存为结构化 Markdown：{output}",
+        "cached": cached,
+        "message": (
+            f"已命中 {len(posts)} 条缓存帖子，并保存为结构化 Markdown：{output}"
+            if cached
+            else f"已搜索到 {len(posts)} 条帖子，并保存为结构化 Markdown：{output}"
+        ),
     }

@@ -31,7 +31,7 @@
 
 `open_login` 返回结果包含 `auth_url`，并在 `message` 中明确给出授权 URL，类似 Google Cloud SDK 的登录提示。若浏览器窗口没有自动弹出，可以手动打开该 URL；登录必须发生在服务启动的专用 profile 浏览器中，日常浏览器里的登录不会被服务读取。
 
-登录完成后即使手动关闭了浏览器，`check_login` 也会启动临时无窗口实例读取 profile 判定登录态。
+登录完成后即使手动关闭了浏览器，`check_login` 也会启动有窗口实例读取 profile 判定登录态，并保持浏览器运行供后续操作复用；不再在同一 profile 上临时切换无窗口模式。
 
 ## 发帖（X，默认 dry run）
 
@@ -83,7 +83,7 @@
 
 - 支持平台：`xiaohongshu` 与 `x`。
 - 搜索前会检查平台登录态；未登录时提示先调用 `open_login`。
-- 使用已登录的专用 profile 浏览器，在临时标签页中打开搜索页并通过 UI 滚动加载，不会干扰当前发帖草稿或登录页面。
+- 使用已登录的专用 profile 浏览器，优先复用已有搜索标签页；小红书从首页搜索框输入关键词提交，再通过 UI 滚动加载，不会干扰当前发帖草稿或登录页面。
 - `limit` 默认 10，最大 50；达到指定数量或页面无法继续加载时停止。
 - 结果以帖子为粒度，字段包括：平台、帖子 ID、链接、作者、标题、正文/摘要、发布时间、互动数据、媒体链接。
 - 默认 Markdown 输出到 `~/.social-mcp/exports/<platform>-<时间戳>-<关键词>.md`；`output_path` 可指定文件或已存在的目录。
@@ -107,7 +107,8 @@
 
 - 复用真实本机 Chrome / Edge / Chromium 与其专用 profile，不注入 stealth 脚本，不伪造 UA、Canvas 或 WebGL 指纹，避免补丁与真实环境不一致。
 - 搜索滚动、编辑器点击与发帖按钮点击加入随机停顿与分段操作，降低固定节奏特征。
-- 页面返回 403/429 或出现 Cloudflare、Arkose 等验证挑战时直接报错并提示人工检查网络出口、登录态与验证页面，不自动绕过、不自动重试发布。\n- 小红书返回网络风控页（如 `error_code=300012`）时直接提示出口 IP/网络被拦截，不把它误报为登录失效；搜索优先走首页搜索框输入并回车，失败时才回退到搜索页 URL。
+- 页面返回 403/429 或出现 Cloudflare、Arkose 等验证挑战时直接报错并提示人工检查网络出口、登录态与验证页面，不自动绕过、不自动重试发布。
+- 搜索层带持久化限流与缓存：同一平台默认间隔 20 秒、每小时最多 12 次、每日最多 40 次；相同查询默认缓存 15 分钟；命中风控或验证挑战后默认冷却 30 分钟，冷却期内不访问站点。状态文件位于 `SOCIAL_MCP_HOME/search-state.json`。\n- 小红书返回网络风控页（如 `error_code=300012`）时直接提示出口 IP/网络被拦截，不把它误报为登录失效；搜索优先走首页搜索框输入并回车，失败时才回退到搜索页 URL。
 - 出口 IP 由系统网络或 `SOCIAL_MCP_PROXY` 决定；服务不判断 IP 声誉，也不自动切换代理。
 
 ## 环境变量
@@ -118,6 +119,11 @@
 | `SOCIAL_MCP_BROWSER_PATH` | 自动探测 | 指定浏览器可执行文件路径；兼容 `CHROME_EXECUTABLE_PATH` |
 | `SOCIAL_MCP_PROXY` | 自动读取系统/环境代理 | 强制浏览器使用指定代理，例如 `http://127.0.0.1:7897`；不设置时读取系统或环境代理 |
 | `SOCIAL_MCP_DIRECT_DOMAINS` | `xiaohongshu.com,*.xiaohongshu.com,xhscdn.com,*.xhscdn.com,xhslink.com,*.xhslink.com` | 代理存在时强制直连的域名列表，逗号或分号分隔；设为空字符串可关闭默认直连 |
+| `SOCIAL_MCP_SEARCH_MIN_INTERVAL` | `20` | 同一平台两次搜索之间的最小间隔，单位秒 |
+| `SOCIAL_MCP_SEARCH_HOURLY_LIMIT` | `12` | 每小时搜索次数上限，设为 `0` 可关闭 |
+| `SOCIAL_MCP_SEARCH_DAILY_LIMIT` | `40` | 每 24 小时搜索次数上限，设为 `0` 可关闭 |
+| `SOCIAL_MCP_SEARCH_CACHE_TTL` | `900` | 相同平台、关键词和 limit 的结果缓存时间，单位秒；设为 `0` 关闭缓存 |
+| `SOCIAL_MCP_RISK_COOLDOWN` | `1800` | 触发风控或验证挑战后的冷却时间，单位秒；设为 `0` 关闭 |
 
 ## 简易安装（无需克隆）
 

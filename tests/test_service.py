@@ -180,43 +180,34 @@ def test_check_login_uses_running_browser_without_closing(
         )
         monkeypatch.setattr(auth, "current_session", lambda: session)
         monkeypatch.setattr(auth, "connected", _fake_connected(context))
-        stopped: list[bool] = []
-
-        async def fake_stop() -> bool:
-            stopped.append(True)
-            return True
-
-        monkeypatch.setattr(auth, "stop_browser", fake_stop)
 
         result = await auth.check_login("twitter")
         assert result["logged_in"] is True
         assert result["checked_with"] == "running_browser"
-        assert stopped == []
 
     asyncio.run(run())
 
 
-def test_check_login_uses_temporary_headless_when_not_running(
+def test_check_login_launches_headed_browser_when_not_running(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
         session = _fake_session()
         context = FakeContext()
+        calls: list[bool] = []
+
+        async def ensure(headed: bool = True) -> Session:
+            calls.append(headed)
+            return session
+
         monkeypatch.setattr(auth, "current_session", lambda: None)
-        monkeypatch.setattr(auth, "ensure_browser", _async_browser_factory(session))
+        monkeypatch.setattr(auth, "ensure_browser", ensure)
         monkeypatch.setattr(auth, "connected", _fake_connected(context))
-        stopped: list[bool] = []
-
-        async def fake_stop() -> bool:
-            stopped.append(True)
-            return True
-
-        monkeypatch.setattr(auth, "stop_browser", fake_stop)
 
         result = await auth.check_login("xiaohongshu")
         assert result["logged_in"] is False
-        assert result["checked_with"] == "temporary_headless"
-        assert stopped == [True]
+        assert result["checked_with"] == "launched_browser"
+        assert calls == [True]
 
     asyncio.run(run())
 

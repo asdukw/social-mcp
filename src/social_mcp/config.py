@@ -30,3 +30,8 @@ def browser_log() -> Path:
 def exports_dir() -> Path:
     """搜索结果的默认 Markdown 导出目录。"""
     return home_dir() / "exports"
+
+
+def search_state_file() -> Path:
+    """搜索限流、冷却与缓存的状态文件。"""
+    return home_dir() / "search-state.json"

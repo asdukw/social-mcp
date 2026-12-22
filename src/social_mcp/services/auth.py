@@ -6,13 +6,10 @@ import contextlib
 from typing import Any
 
 from .. import config
-from ..browser.launcher import (
-    current_session,
-    ensure_browser,
-    stop_browser,
-)
-from ..errors import SocialMcpError
+from ..browser.launcher import current_session, ensure_browser
+from ..errors import RiskControlError, SocialMcpError
 from ..platforms import get_platform, list_platforms
+from . import limits
 from .runtime import connected, find_platform_page, runtime_lock
 
 _NAVIGATION_TIMEOUT_MS = 45_000
@@ -99,6 +96,8 @@ async def open_login(platform_id: str) -> dict[str, Any]:
                 logged_in = logged_in_before
                 page_url = page.url
         except Exception as exc:
+            if isinstance(exc, RiskControlError):
+                limits.record_cooldown(adapter.id, str(exc))
             return {
                 "platform": adapter.id,
                 "label": adapter.label,
@@ -143,29 +142,45 @@ async def open_login(platform_id: str) -> dict[str, Any]:
         }
 
 
+def _check_login_page(context: Any, adapter: Any) -> Any | None:
+    page = find_platform_page(context, adapter)
+    if page is not None:
+        return page
+    for candidate in context.pages:
+        try:
+            if candidate.url == "about:blank":
+                return candidate
+        except Exception:
+            continue
+    return None
+
+
 async def check_login(platform_id: str) -> dict[str, Any]:
-    """检查平台登录态；没有运行中的浏览器时用临时无窗口实例读取 profile。"""
+    """检查平台登录态；没有运行中的浏览器时启动有窗口实例并保持运行。"""
     adapter = get_platform(platform_id)
     async with runtime_lock():
         live = current_session()
         checked_with = "running_browser"
         browser_label: str
         profile: str
-        if live is not None:
-            browser_label = live.browser.label
-            profile = str(live.browser.profile_dir)
-            async with connected(live) as (_, context, _):
-                logged_in = await adapter.check_login(context)
-        else:
-            checked_with = "temporary_headless"
-            session = await ensure_browser(headed=False)
-            browser_label = session.browser.label
-            profile = str(session.browser.profile_dir)
-            try:
+        try:
+            if live is not None:
+                browser_label = live.browser.label
+                profile = str(live.browser.profile_dir)
+                async with connected(live) as (_, context, _):
+                    page = _check_login_page(context, adapter)
+                    logged_in = await adapter.check_login(context, page)
+            else:
+                checked_with = "launched_browser"
+                session = await ensure_browser(headed=True)
+                browser_label = session.browser.label
+                profile = str(session.browser.profile_dir)
                 async with connected(session) as (_, context, _):
-                    logged_in = await adapter.check_login(context)
-            finally:
-                await stop_browser()
+                    page = _check_login_page(context, adapter)
+                    logged_in = await adapter.check_login(context, page)
+        except RiskControlError as exc:
+            limits.record_cooldown(adapter.id, str(exc))
+            raise
 
         return {
             "platform": adapter.id,

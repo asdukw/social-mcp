@@ -30,3 +30,7 @@ class BrowserStartError(SocialMcpError):
 
 class BrowserControlError(SocialMcpError):
     """通过 CDP 操作浏览器失败。"""
+
+
+class RiskControlError(SocialMcpError):
+    """平台返回风控、限流或人机验证拦截。"""
