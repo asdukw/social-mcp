@@ -66,6 +66,9 @@ class PageActions:
     async def type(self, selector: str, text: str) -> None:
         await self._cursor.type(text, selector)
 
+    async def press(self, key: str) -> None:
+        await self._driver.press(key)
+
     async def scroll_page(self, distance: int = 1400) -> None:
         """用 myuri 的滚轮模型分段滚动页面并等待，之后再留出阅读停顿。"""
         from myuri import make_rng, plan_wheel

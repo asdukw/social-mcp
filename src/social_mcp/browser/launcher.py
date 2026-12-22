@@ -33,6 +33,15 @@ IS_MACOS = sys.platform == "darwin"
 
 logger = logging.getLogger("social_mcp.browser")
 PORT_FILE_NAME = "DevToolsActivePort"
+_LOCAL_BYPASS = ("localhost", "127.0.0.1", "[::1]")
+_DEFAULT_DIRECT_DOMAINS = (
+    "xiaohongshu.com",
+    "*.xiaohongshu.com",
+    "xhscdn.com",
+    "*.xhscdn.com",
+    "xhslink.com",
+    "*.xhslink.com",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +156,40 @@ def detect_browser(explicit: str | None = None) -> Browser | None:
     return None
 
 
+def _normalize_proxy(server: str) -> str:
+    value = server.strip()
+    if not value:
+        return ""
+    if "://" not in value:
+        value = f"http://{value}"
+    return value
+
+
+def _resolve_proxy() -> tuple[str, str]:
+    """读取系统/环境代理，返回 (代理地址, 额外直连规则)。"""
+    try:
+        proxies = request.getproxies()
+    except Exception:
+        return "", ""
+    server = str(
+        proxies.get("https")
+        or proxies.get("http")
+        or proxies.get("socks5")
+        or proxies.get("socks")
+        or ""
+    ).strip()
+    no_proxy = str(proxies.get("no") or "").strip()
+    return _normalize_proxy(server), no_proxy
+
+
+def _split_domains(raw: str) -> list[str]:
+    return [
+        part.strip()
+        for part in raw.replace(";", ",").split(",")
+        if part.strip() and part.strip() != "<local>"
+    ]
+
+
 def _launch_args(browser: Browser, headed: bool) -> list[str]:
     """组装启动参数（纯函数，便于单元测试）。"""
     args = [
@@ -159,10 +202,21 @@ def _launch_args(browser: Browser, headed: bool) -> list[str]:
         "--disable-blink-features=AutomationControlled",
         "--window-size=1440,960",
     ]
-    proxy = os.environ.get("SOCIAL_MCP_PROXY", "").strip()
-    if proxy:
-        args.append(f"--proxy-server={proxy}")
-        args.append("--proxy-bypass-list=localhost;127.0.0.1;[::1]")
+    explicit = os.environ.get("SOCIAL_MCP_PROXY", "").strip()
+    if explicit:
+        proxy_server = _normalize_proxy(explicit)
+        no_proxy = os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or ""
+    else:
+        proxy_server, no_proxy = _resolve_proxy()
+    if proxy_server:
+        args.append(f"--proxy-server={proxy_server}")
+        bypass: list[str] = list(_LOCAL_BYPASS)
+        bypass.extend(_split_domains(no_proxy))
+        direct_raw = os.environ.get("SOCIAL_MCP_DIRECT_DOMAINS", ",".join(_DEFAULT_DIRECT_DOMAINS))
+        bypass.extend(_split_domains(direct_raw))
+        unique = list(dict.fromkeys(entry for entry in bypass if entry))
+        if unique:
+            args.append("--proxy-bypass-list=" + ";".join(unique))
     if not headed:
         args.append("--headless=new")
     args.append("about:blank")

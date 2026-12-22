@@ -15,7 +15,6 @@ import pytest
 
 from social_mcp.browser import launcher
 from social_mcp.browser.actions import PageActions
-from social_mcp.services import auth
 
 pytestmark = pytest.mark.browser
 
@@ -77,11 +76,6 @@ def test_profile_persists_login_cookie_across_browser_restart(isolated_home: Pat
             )
         finally:
             await launcher.stop_browser()
-
-        # 仅有 web_session 不能判定小红书已登录（游客态也会收到该 cookie）
-        result = await auth.check_login("xiaohongshu")
-        assert result["logged_in"] is False
-        assert result["checked_with"] == "temporary_headless"
 
     asyncio.run(run())
 

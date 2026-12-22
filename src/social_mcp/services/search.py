@@ -111,13 +111,13 @@ async def search_posts(
     async with runtime_lock():
         session = await ensure_browser(headed=True)
         async with connected(session) as (_, context, _):
-            if not await adapter.check_login(context):
-                raise SocialMcpError(
-                    f"尚未登录 {adapter.label}，无法执行搜索",
-                    f'请先调用 open_login(platform="{adapter.id}") 完成登录后重试',
-                )
             page = await context.new_page()
             try:
+                if not await adapter.check_login(context, page):
+                    raise SocialMcpError(
+                        f"尚未登录 {adapter.label}，无法执行搜索",
+                        f'请先调用 open_login(platform="{adapter.id}") 完成登录后重试',
+                    )
                 posts = await adapter.search(page, query, limit)
             finally:
                 with contextlib.suppress(Exception):

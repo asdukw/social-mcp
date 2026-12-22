@@ -107,7 +107,7 @@
 
 - 复用真实本机 Chrome / Edge / Chromium 与其专用 profile，不注入 stealth 脚本，不伪造 UA、Canvas 或 WebGL 指纹，避免补丁与真实环境不一致。
 - 搜索滚动、编辑器点击与发帖按钮点击加入随机停顿与分段操作，降低固定节奏特征。
-- 页面返回 403/429 或出现 Cloudflare、Arkose 等验证挑战时直接报错并提示人工检查网络出口、登录态与验证页面，不自动绕过、不自动重试发布。
+- 页面返回 403/429 或出现 Cloudflare、Arkose 等验证挑战时直接报错并提示人工检查网络出口、登录态与验证页面，不自动绕过、不自动重试发布。\n- 小红书返回网络风控页（如 `error_code=300012`）时直接提示出口 IP/网络被拦截，不把它误报为登录失效；搜索优先走首页搜索框输入并回车，失败时才回退到搜索页 URL。
 - 出口 IP 由系统网络或 `SOCIAL_MCP_PROXY` 决定；服务不判断 IP 声誉，也不自动切换代理。
 
 ## 环境变量
@@ -116,7 +116,8 @@
 | --- | --- | --- |
 | `SOCIAL_MCP_HOME` | `~/.social-mcp` | 数据目录，包含 profile、浏览器日志与实例状态 |
 | `SOCIAL_MCP_BROWSER_PATH` | 自动探测 | 指定浏览器可执行文件路径；兼容 `CHROME_EXECUTABLE_PATH` |
-| `SOCIAL_MCP_PROXY` | 不设置 | 仅当需要强制浏览器走指定代理时设置，例如 `http://127.0.0.1:7897`；默认跟随系统代理，避免国内站点被强制绕行代理 |
+| `SOCIAL_MCP_PROXY` | 自动读取系统/环境代理 | 强制浏览器使用指定代理，例如 `http://127.0.0.1:7897`；不设置时读取系统或环境代理 |
+| `SOCIAL_MCP_DIRECT_DOMAINS` | `xiaohongshu.com,*.xiaohongshu.com,xhscdn.com,*.xhscdn.com,xhslink.com,*.xhslink.com` | 代理存在时强制直连的域名列表，逗号或分号分隔；设为空字符串可关闭默认直连 |
 
 ## 简易安装（无需克隆）
 

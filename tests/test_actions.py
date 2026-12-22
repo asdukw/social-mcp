@@ -12,6 +12,7 @@ from social_mcp.browser import actions as actions_module
 from social_mcp.errors import SocialMcpError
 from social_mcp.platforms import get_platform
 from social_mcp.platforms.base import blocked_reason
+from social_mcp.platforms.xiaohongshu import XiaohongshuAdapter
 
 
 class FakeMouse:
@@ -122,3 +123,15 @@ def test_myuri_cursor_plan_is_deterministic() -> None:
     assert first == second
     assert 10 <= first.x <= 110
     assert 20 <= first.y <= 60
+
+
+def test_xhs_network_risk_page_is_reported_clearly() -> None:
+    adapter = XiaohongshuAdapter()
+    url = (
+        "https://www.xiaohongshu.com/website-login/error"
+        "?error_code=300012&error_msg=%E5%BD%93%E5%89%8D%E7%BD%91%E7%BB%9C"
+        "%E5%AD%98%E5%9C%A8%E9%A3%8E%E9%99%A9"
+    )
+    with pytest.raises(SocialMcpError, match="网络风控"):
+        adapter._raise_if_network_risk(url)
+    adapter._raise_if_network_risk("https://www.xiaohongshu.com/explore")

@@ -6,7 +6,7 @@ import contextlib
 import json
 import time
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlparse
 
 from ..browser.actions import PageActions, pause
 from ..errors import SocialMcpError
@@ -137,6 +137,49 @@ _SEARCH_EXTRACT_JS = """() => {
   return JSON.stringify(out);
 }"""
 
+_SEARCH_INPUT_SELECTORS = (
+    "textarea#search-input-in-feeds",
+    "textarea#search-input-ai",
+    "#search-input",
+    "input.search-input",
+    'input[placeholder*="搜索"]',
+    'textarea[placeholder*="搜索"]',
+)
+
+
+def _network_risk_info(url: str) -> tuple[str, str] | None:
+    """识别小红书网络风控错误页，返回 (错误码, 提示文案)。"""
+    parsed = urlparse(url)
+    params = parse_qs(parsed.query)
+    code = (params.get("error_code") or [""])[0]
+    message = (params.get("error_msg") or [""])[0]
+    is_risk = (
+        code == "300012" or "网络" in message or "风险" in message or "risk" in parsed.path.lower()
+    )
+    if not is_risk:
+        return None
+    if "/website-login/error" not in parsed.path and "risk" not in parsed.path.lower():
+        return None
+    return code, message
+
+
+async def _wait_for_visible_selector(
+    page: Any, selectors: tuple[str, ...], timeout_ms: int
+) -> str | None:
+    deadline = time.monotonic() + timeout_ms / 1000
+    while True:
+        for selector in selectors:
+            try:
+                locator = page.locator(selector).first
+                if await locator.count() > 0 and await locator.is_visible():
+                    return selector
+            except Exception:
+                continue
+        if time.monotonic() >= deadline:
+            return None
+        await pause(page, 180, 240)
+
+
 _STATE_JS = """() => {
   const root = window.__INITIAL_STATE__;
   const user = root && root.user;
@@ -206,7 +249,53 @@ async def _extract_search_posts(page: Any) -> list[PostRecord]:
 class XiaohongshuAdapter(PlatformAdapter):
     platform = XHS_PLATFORM
 
-    async def search(self, page: Any, query: str, limit: int) -> list[PostRecord]:
+    def _raise_if_network_risk(self, url: str) -> None:
+        info = _network_risk_info(url)
+        if info is None:
+            return
+        code, message = info
+        detail = f"（错误码 {code}）" if code else ""
+        raise SocialMcpError(
+            f"小红书触发网络风控{detail}：{message or '当前网络存在风险'}",
+            "这是出口 IP 或网络层拦截，继续重试或更换浏览器指纹无效；"
+            "请切换到手机热点或干净代理，等待一段时间后再试。",
+        )
+
+    async def _open_search_entry(self, page: Any, actions: PageActions, query: str) -> None:
+        if "/explore" not in page.url:
+            try:
+                response = await page.goto(
+                    self.home_url,
+                    wait_until="domcontentloaded",
+                    timeout=45_000,
+                )
+            except Exception as exc:
+                raise SocialMcpError(
+                    f"打开小红书首页失败：{exc}",
+                    "检查网络或代理后重试 search_posts",
+                ) from exc
+            await self.raise_if_blocked(page, response, "搜索")
+            self._raise_if_network_risk(page.url)
+        await pause(page, 600, 1300)
+
+        search_selector = await _wait_for_visible_selector(page, _SEARCH_INPUT_SELECTORS, 4000)
+        if search_selector is not None:
+            try:
+                await actions.type(search_selector, query)
+                await pause(page, 180, 420)
+                await actions.press("Enter")
+                deadline = time.monotonic() + 12
+                while time.monotonic() < deadline:
+                    self._raise_if_network_risk(page.url)
+                    if "/search_result" in page.url or await _extract_search_posts(page):
+                        return
+                    await pause(page, 300, 550)
+            except SocialMcpError:
+                raise
+            except Exception:
+                pass
+            self._raise_if_network_risk(page.url)
+
         url = "https://www.xiaohongshu.com/search_result?" + urlencode(
             {"keyword": query, "source": "web_search_result_notes"}
         )
@@ -218,28 +307,35 @@ class XiaohongshuAdapter(PlatformAdapter):
                 "检查网络或代理后重试 search_posts",
             ) from exc
         await self.raise_if_blocked(page, response, "搜索")
-        if (
-            self.is_login_like(page.url)
-            or self.is_error_like(page.url)
-            or await self._login_modal_visible(page)
-        ):
-            raise SocialMcpError(
-                f"{self.label} 登录态已失效或需要登录，无法执行搜索",
-                '请先调用 open_login(platform="xiaohongshu") 重新登录',
-            )
+        self._raise_if_network_risk(page.url)
 
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline:
-            if await _extract_search_posts(page):
-                break
-            await pause(page, 300, 550)
-
+    async def search(self, page: Any, query: str, limit: int) -> list[PostRecord]:
         actions = PageActions(page)
         try:
+            await self._open_search_entry(page, actions, query)
+            self._raise_if_network_risk(page.url)
+            if (
+                self.is_login_like(page.url)
+                or self.is_error_like(page.url)
+                or await self._login_modal_visible(page)
+            ):
+                raise SocialMcpError(
+                    f"{self.label} 登录态已失效或需要登录，无法执行搜索",
+                    '请先调用 open_login(platform="xiaohongshu") 重新登录',
+                )
+
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                self._raise_if_network_risk(page.url)
+                if await _extract_search_posts(page):
+                    break
+                await pause(page, 300, 550)
+
             collected: list[PostRecord] = []
             seen: set[str] = set()
             stale_rounds = 0
             for _ in range(30):
+                self._raise_if_network_risk(page.url)
                 added = 0
                 for record in await _extract_search_posts(page):
                     key = record.post_id or record.url
@@ -287,6 +383,7 @@ class XiaohongshuAdapter(PlatformAdapter):
             )
         except Exception:
             return False
+        self._raise_if_network_risk(page.url)
         if self.is_error_like(page.url) or self.is_login_like(page.url):
             return False
 

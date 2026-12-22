@@ -37,6 +37,7 @@ def test_detect_browser_none_when_no_candidates(monkeypatch: pytest.MonkeyPatch)
 def test_launch_args_use_dedicated_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SOCIAL_MCP_HOME", str(tmp_path))
     monkeypatch.delenv("SOCIAL_MCP_PROXY", raising=False)
+    monkeypatch.setattr(launcher, "_resolve_proxy", lambda: ("", ""))
     browser = launcher.Browser(
         "chrome", Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
     )
@@ -55,7 +56,24 @@ def test_launch_args_use_dedicated_profile(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setenv("SOCIAL_MCP_PROXY", "http://127.0.0.1:7897")
     proxied = launcher._launch_args(browser, headed=True)
     assert "--proxy-server=http://127.0.0.1:7897" in proxied
-    assert any(arg.startswith("--proxy-bypass-list=") for arg in proxied)
+    bypass = next(arg for arg in proxied if arg.startswith("--proxy-bypass-list="))
+    assert "*.xiaohongshu.com" in bypass
+
+
+def test_launch_args_auto_proxy_bypasses_domestic_domains(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SOCIAL_MCP_HOME", str(tmp_path))
+    monkeypatch.delenv("SOCIAL_MCP_PROXY", raising=False)
+    monkeypatch.setattr(launcher, "_resolve_proxy", lambda: ("http://127.0.0.1:7897", ""))
+    browser = launcher.Browser(
+        "chrome", Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+    )
+    args = launcher._launch_args(browser, headed=True)
+    assert "--proxy-server=http://127.0.0.1:7897" in args
+    bypass = next(arg for arg in args if arg.startswith("--proxy-bypass-list="))
+    assert "xiaohongshu.com" in bypass
+    assert "xhscdn.com" in bypass
 
 
 def test_read_port_file(tmp_path: Path) -> None:
