@@ -58,6 +58,8 @@ class Platform:
     login_cookie_names: tuple[str, ...]
     #: 草稿式发帖页 URL；None 表示该平台尚未适配发帖
     post_url: str | None = None
+    #: 为 True 时必须同时满足 login_cookie_names 中的所有 cookie 才视为登录
+    login_requires_all_cookies: bool = False
 
     def matches_url(self, url: str) -> bool:
         host = (urlparse(url).hostname or "").lower()
@@ -76,8 +78,8 @@ class Platform:
         normalized = domain.lstrip(".").lower()
         return any(normalized == item or normalized.endswith(f".{item}") for item in self.domains)
 
-    def _cookie_is_logged_in(self, cookie: Mapping[str, Any]) -> bool:
-        if cookie.get("name") not in self.login_cookie_names:
+    def _cookie_is_valid(self, cookie: Mapping[str, Any], name: str) -> bool:
+        if cookie.get("name") != name:
             return False
         value = cookie.get("value")
         if not isinstance(value, str) or not value.strip():
@@ -88,9 +90,26 @@ class Platform:
         expired = isinstance(expires, (int, float)) and 0 < expires <= time.time()
         return not expired
 
+    def has_valid_cookie(self, cookies: Iterable[Mapping[str, Any]], name: str) -> bool:
+        """判断是否存在指定名称的非空、未过期且域名匹配的 cookie。"""
+        return any(self._cookie_is_valid(cookie, name) for cookie in cookies)
+
+    def _cookie_is_logged_in(self, cookie: Mapping[str, Any]) -> bool:
+        name = cookie.get("name")
+        return (
+            isinstance(name, str)
+            and name in self.login_cookie_names
+            and self._cookie_is_valid(cookie, name)
+        )
+
     def is_logged_in(self, cookies: Iterable[Mapping[str, Any]]) -> bool:
         """仅基于 cookie 的登录判断；页面状态判定由具体适配器实现。"""
-        return any(self._cookie_is_logged_in(cookie) for cookie in cookies)
+        items = list(cookies)
+        if self.login_requires_all_cookies:
+            return bool(self.login_cookie_names) and all(
+                self.has_valid_cookie(items, name) for name in self.login_cookie_names
+            )
+        return any(self._cookie_is_logged_in(cookie) for cookie in items)
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +153,10 @@ class PlatformAdapter:
 
     def is_error_like(self, url: str) -> bool:
         return self.platform.is_error_like(url)
+
+    def can_reuse_for_search(self, url: str) -> bool:
+        """该标签页是否可复用于搜索；默认不复用。"""
+        return False
 
     async def raise_if_blocked(
         self, page: Any, response: Any = None, action: str = "执行操作"

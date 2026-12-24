@@ -146,7 +146,7 @@ class FakeContext:
 
 
 def _session() -> Session:
-    return Session(Browser("chrome", Path("C:/fake/chrome.exe")), 9222, "ws://fake", True)
+    return Session(Browser("chrome", Path("C:/fake/chrome.exe")), 9222, "ws://fake", False)
 
 
 def _logged_in_cookie() -> dict[str, Any]:
@@ -190,10 +190,17 @@ def test_prepare_post_fills_text_and_media_without_publishing(
         media.write_bytes(b"fake-image")
         page = _composer_page()
         context = FakeContext([page], [_logged_in_cookie()])
-        monkeypatch.setattr(posting, "ensure_browser", _ensure_session())
+        calls: list[bool] = []
+
+        async def ensure(headed: bool = False) -> Session:
+            calls.append(headed)
+            return _session()
+
+        monkeypatch.setattr(posting, "ensure_browser", ensure)
         monkeypatch.setattr(posting, "connected", _fake_connected(context, page))
 
         result = await posting.prepare_post("x", "hello\nworld", [str(media)])
+        assert calls == [False]
         assert result["prepared"] is True
         assert result["published"] is False
         assert result["dry_run"] is True

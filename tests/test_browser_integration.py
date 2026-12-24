@@ -174,6 +174,7 @@ def test_search_extractors_on_local_dom(isolated_home: Path) -> None:
     async def run() -> None:
         from playwright.async_api import async_playwright
 
+        from social_mcp.platforms import maimai as maimai_platform
         from social_mcp.platforms import x as x_platform
         from social_mcp.platforms import xiaohongshu as xhs_platform
 
@@ -263,6 +264,35 @@ def test_search_extractors_on_local_dom(isolated_home: Path) -> None:
                 assert state_posts[0].title == "状态标题"
                 assert state_posts[0].author == "状态作者"
                 assert state_posts[0].metrics["likes"] == "99"
+
+                await page.set_content(
+                    '<ul class="list-group">'
+                    '<li class="list-group-item">'
+                    '<div class="media-body"><span class="font-15 cursor-pointer">陈韡</span></div>'
+                    '<div class="font-15 m-t-5"><p>分享一个 <mark>AI</mark> offer 选择</p></div>'
+                    '<p class="clearfix"><span class="pull-right text-muted small">'
+                    "1 赞 1 分享 10 评论</span></p>"
+                    "</li>"
+                    "</ul>"
+                )
+                await page.evaluate(
+                    """() => {
+                      const li = document.querySelector('.list-group-item');
+                      li['__reactInternalInstance$test'] = {
+                        memoizedProps: {
+                          feed: { fid: '1936715389', efid: 'tok', feed: { id: '1936715389' } }
+                        },
+                        return: null
+                      };
+                    }"""
+                )
+                maimai_posts = await maimai_platform._extract_search_posts(page)
+                assert len(maimai_posts) == 1
+                assert maimai_posts[0].post_id == "1936715389"
+                assert maimai_posts[0].url.endswith("fid=1936715389&efid=tok")
+                assert maimai_posts[0].author == "陈韡"
+                assert maimai_posts[0].text == "分享一个 AI offer 选择"
+                assert maimai_posts[0].metrics == {"likes": "1", "shares": "1", "comments": "10"}
         finally:
             await launcher.stop_browser()
 

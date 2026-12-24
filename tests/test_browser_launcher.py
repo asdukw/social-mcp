@@ -74,6 +74,8 @@ def test_launch_args_auto_proxy_bypasses_domestic_domains(
     bypass = next(arg for arg in args if arg.startswith("--proxy-bypass-list="))
     assert "xiaohongshu.com" in bypass
     assert "xhscdn.com" in bypass
+    assert "maimai.cn" in bypass
+    assert "taou.com" in bypass
 
 
 def test_read_port_file(tmp_path: Path) -> None:

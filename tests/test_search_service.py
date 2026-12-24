@@ -28,6 +28,7 @@ class FakePage:
 class FakeContext:
     def __init__(self) -> None:
         self.pages: list[FakePage] = []
+        self.ensure_calls: list[bool] = []
 
     async def new_page(self) -> FakePage:
         page = FakePage()
@@ -87,6 +88,7 @@ def _run_search(
         monkeypatch.setattr(search, "get_platform", lambda _: adapter)
 
         async def fake_ensure_browser(headed: bool = True) -> Session:
+            context.ensure_calls.append(headed)
             return _session()
 
         monkeypatch.setattr(search, "ensure_browser", fake_ensure_browser)
@@ -138,6 +140,7 @@ def test_search_posts_exports_structured_markdown(
     assert result["posts"][0]["metrics"]["like"] == "12 likes"
     assert result["posts"][0]["text"] == "Hello world\nsecond line"
     assert context.pages[0].closed is False
+    assert context.ensure_calls == [False]
     assert adapter.search_calls == [("coffee tips", 2)]
 
     markdown_path = Path(result["markdown_path"])

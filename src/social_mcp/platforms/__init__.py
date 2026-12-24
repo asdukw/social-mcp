@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from .base import DraftResult, Platform, PlatformAdapter
+from .maimai import MAIMAI_PLATFORM, MaimaiAdapter
 from .x import X_PLATFORM, XAdapter
 from .xiaohongshu import XHS_PLATFORM, XiaohongshuAdapter
 
 _ADAPTERS: dict[str, PlatformAdapter] = {
     XHS_PLATFORM.id: XiaohongshuAdapter(),
     X_PLATFORM.id: XAdapter(),
+    MAIMAI_PLATFORM.id: MaimaiAdapter(),
 }
 
 ALIASES: dict[str, str] = {
@@ -16,12 +18,13 @@ ALIASES: dict[str, str] = {
     "rednote": "xiaohongshu",
     "小红书": "xiaohongshu",
     "twitter": "x",
+    "脉脉": "maimai",
 }
 
 
 def list_platforms() -> tuple[PlatformAdapter, ...]:
     """按稳定顺序返回所有平台适配器。"""
-    return (_ADAPTERS[XHS_PLATFORM.id], _ADAPTERS[X_PLATFORM.id])
+    return (_ADAPTERS[XHS_PLATFORM.id], _ADAPTERS[X_PLATFORM.id], _ADAPTERS[MAIMAI_PLATFORM.id])
 
 
 def get_platform(platform_id: str) -> PlatformAdapter:

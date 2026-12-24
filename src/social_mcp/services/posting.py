@@ -55,18 +55,20 @@ async def prepare_post(
 
     if dry_run and not has_input:
         raise SocialMcpError("帖子内容为空", "请至少提供 text 或 media_paths")
-    if not dry_run and not has_input and current_session() is None:
-        raise SocialMcpError(
-            "没有可发布的草稿",
-            "请先调用 prepare_post 填入内容，或提供 text/media_paths 后传入 dry_run=false",
-        )
+    if not dry_run and not has_input:
+        live = current_session()
+        if live is None or live.headed:
+            raise SocialMcpError(
+                "没有可发布的草稿",
+                "请先调用 prepare_post 填入内容，或提供 text/media_paths 后传入 dry_run=false",
+            )
 
     async with runtime_lock():
         if dry_run or has_input:
-            session = await ensure_browser(headed=True)
+            session = await ensure_browser(headed=False)
         else:
             live = current_session()
-            if live is None:
+            if live is None or live.headed:
                 raise SocialMcpError(
                     "没有可发布的草稿",
                     "请先调用 prepare_post 填入内容，或提供 text/media_paths 后传入 dry_run=false",

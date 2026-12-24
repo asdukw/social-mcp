@@ -79,8 +79,8 @@ class FakeContext:
         return list(self._cookies)
 
 
-def _fake_session() -> Session:
-    return Session(Browser("chrome", Path("C:/fake/chrome.exe")), 9222, "ws://fake", True)
+def _fake_session(headed: bool = True) -> Session:
+    return Session(Browser("chrome", Path("C:/fake/chrome.exe")), 9222, "ws://fake", headed)
 
 
 def _fake_connected(context: FakeContext):
@@ -101,7 +101,7 @@ def _async_browser_factory(session: Session):
 def test_platforms_payload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SOCIAL_MCP_HOME", str(tmp_path))
     payload = auth.platforms_payload()
-    assert [item["id"] for item in payload["platforms"]] == ["xiaohongshu", "x"]
+    assert [item["id"] for item in payload["platforms"]] == ["xiaohongshu", "x", "maimai"]
     assert payload["profile_root"] == str(tmp_path / "profiles")
 
 
@@ -112,7 +112,13 @@ def test_open_login_launches_page_and_detects_after_login(
         monkeypatch.setenv("SOCIAL_MCP_HOME", str(tmp_path))
         session = _fake_session()
         context = FakeContext()
-        monkeypatch.setattr(auth, "ensure_browser", _async_browser_factory(session))
+        calls: list[bool] = []
+
+        async def ensure(headed: bool = False) -> Session:
+            calls.append(headed)
+            return session
+
+        monkeypatch.setattr(auth, "ensure_browser", ensure)
         monkeypatch.setattr(auth, "connected", _fake_connected(context))
 
         first = await auth.open_login("xhs")
@@ -132,6 +138,7 @@ def test_open_login_launches_page_and_detects_after_login(
         assert second["action"] == "already_logged_in"
         assert second["auth_url"] == "https://www.xiaohongshu.com/login"
         assert context.pages[0].url == "https://www.xiaohongshu.com/explore"
+        assert calls == [True, True]
 
     asyncio.run(run())
 
@@ -174,7 +181,7 @@ def test_check_login_uses_running_browser_without_closing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
-        session = _fake_session()
+        session = _fake_session(headed=False)
         context = FakeContext(
             [{"name": "auth_token", "value": "abc", "domain": ".x.com", "expires": -1}]
         )
@@ -188,15 +195,15 @@ def test_check_login_uses_running_browser_without_closing(
     asyncio.run(run())
 
 
-def test_check_login_launches_headed_browser_when_not_running(
+def test_check_login_launches_headless_browser_when_not_running(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
-        session = _fake_session()
+        session = Session(Browser("chrome", Path("C:/fake/chrome.exe")), 9222, "ws://fake", False)
         context = FakeContext()
         calls: list[bool] = []
 
-        async def ensure(headed: bool = True) -> Session:
+        async def ensure(headed: bool = False) -> Session:
             calls.append(headed)
             return session
 
@@ -207,7 +214,32 @@ def test_check_login_launches_headed_browser_when_not_running(
         result = await auth.check_login("xiaohongshu")
         assert result["logged_in"] is False
         assert result["checked_with"] == "launched_browser"
-        assert calls == [True]
+        assert calls == [False]
+
+    asyncio.run(run())
+
+
+def test_check_login_switches_headed_session_to_headless(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def run() -> None:
+        headed = _fake_session()
+        headless = Session(Browser("chrome", Path("C:/fake/chrome.exe")), 9223, "ws://fake", False)
+        context = FakeContext()
+        calls: list[bool] = []
+
+        async def ensure(headed: bool = False) -> Session:
+            calls.append(headed)
+            return headless
+
+        monkeypatch.setattr(auth, "current_session", lambda: headed)
+        monkeypatch.setattr(auth, "ensure_browser", ensure)
+        monkeypatch.setattr(auth, "connected", _fake_connected(context))
+
+        result = await auth.check_login("maimai")
+        assert result["logged_in"] is False
+        assert result["checked_with"] == "launched_browser"
+        assert calls == [False]
 
     asyncio.run(run())
 

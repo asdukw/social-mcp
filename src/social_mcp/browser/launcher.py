@@ -41,6 +41,10 @@ _DEFAULT_DIRECT_DOMAINS = (
     "*.xhscdn.com",
     "xhslink.com",
     "*.xhslink.com",
+    "maimai.cn",
+    "*.maimai.cn",
+    "taou.com",
+    "*.taou.com",
 )
 
 

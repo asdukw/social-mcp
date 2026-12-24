@@ -50,7 +50,11 @@ def test_stdio_server_lists_and_calls_safe_tools(tmp_path: Path) -> None:
             assert "get_login_qr" not in names
 
             platforms = _payload(await session.call_tool("list_platforms", {}))
-            assert [item["id"] for item in platforms["platforms"]] == ["xiaohongshu", "x"]
+            assert [item["id"] for item in platforms["platforms"]] == [
+                "xiaohongshu",
+                "x",
+                "maimai",
+            ]
             assert platforms["profile_root"] == str(tmp_path / "profiles")
 
             status = _payload(await session.call_tool("browser_status", {}))
@@ -102,5 +106,6 @@ def test_tool_schema_mentions_login_flow(tmp_path: Path) -> None:
             assert tools["prepare_post"].input_schema["properties"]["dry_run"]["default"] is True
             assert tools["search_posts"].input_schema["required"] == ["platform", "query"]
             assert "小红书" in (tools["list_platforms"].description or "")
+            assert "脉脉" in (tools["list_platforms"].description or "")
 
     asyncio.run(run())

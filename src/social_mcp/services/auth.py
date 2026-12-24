@@ -156,28 +156,23 @@ def _check_login_page(context: Any, adapter: Any) -> Any | None:
 
 
 async def check_login(platform_id: str) -> dict[str, Any]:
-    """检查平台登录态；没有运行中的浏览器时启动有窗口实例并保持运行。"""
+    """检查平台登录态；除登录外统一使用无头浏览器并保持运行。"""
     adapter = get_platform(platform_id)
     async with runtime_lock():
         live = current_session()
-        checked_with = "running_browser"
-        browser_label: str
-        profile: str
+        if live is not None and not live.headed:
+            checked_with = "running_browser"
+            session = live
+        else:
+            # 登录窗口可能仍在运行，检查登录态前切换到无头实例
+            checked_with = "launched_browser"
+            session = await ensure_browser(headed=False)
+        browser_label = session.browser.label
+        profile = str(session.browser.profile_dir)
         try:
-            if live is not None:
-                browser_label = live.browser.label
-                profile = str(live.browser.profile_dir)
-                async with connected(live) as (_, context, _):
-                    page = _check_login_page(context, adapter)
-                    logged_in = await adapter.check_login(context, page)
-            else:
-                checked_with = "launched_browser"
-                session = await ensure_browser(headed=True)
-                browser_label = session.browser.label
-                profile = str(session.browser.profile_dir)
-                async with connected(session) as (_, context, _):
-                    page = _check_login_page(context, adapter)
-                    logged_in = await adapter.check_login(context, page)
+            async with connected(session) as (_, context, _):
+                page = _check_login_page(context, adapter)
+                logged_in = await adapter.check_login(context, page)
         except RiskControlError as exc:
             limits.record_cooldown(adapter.id, str(exc))
             raise

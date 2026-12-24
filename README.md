@@ -1,18 +1,18 @@
 # social-mcp
 
-面向海内外社媒的 MCP 服务。当前提供**小红书**与 **X（Twitter）**的登录接入、基于登录态的帖子搜索与结构化 Markdown 导出，以及 **X 的草稿式发帖 UI 自动化**：复用本机已安装的 Chrome / Edge / Chromium，在独立 profile 中持久化登录态。
+面向海内外社媒的 MCP 服务。当前提供**小红书**、**X（Twitter）**与**脉脉**的登录接入、基于登录态的帖子搜索与结构化 Markdown 导出，以及 **X 的草稿式发帖 UI 自动化**：复用本机已安装的 Chrome / Edge / Chromium，在独立 profile 中持久化登录态。
 
-> 搜索使用 UI 自动化读取帖子卡片，不依赖平台私有 API；发帖只支持 X，默认 dry run 只填入编辑器，用户明确授权后才真正点击发布；小红书发帖尚未适配。
+> 搜索使用 UI 自动化读取帖子卡片，不依赖平台私有 API；发帖只支持 X，默认 dry run 只填入编辑器，用户明确授权后才真正点击发布；小红书与脉脉发帖尚未适配。
 
 ## 工具
 
 | 工具 | 作用 |
 | --- | --- |
 | `list_platforms` | 列出已接入平台、登录地址与专用 profile 目录 |
-| `open_login(platform)` | 打开有窗口的本机浏览器并进入平台登录页，由用户自行扫码或输入账号密码 |
-| `check_login(platform)` | 检查指定平台是否已登录，只返回布尔状态，不输出 cookie 值 |
-| `prepare_post(platform, text, media_paths, dry_run)` | 打开 X 发帖编辑器并填入文字与媒体；默认 `dry_run=true` 不发布，仅在用户明确授权时传 `dry_run=false` 真正发布 |
-| `search_posts(platform, query, limit, output_path)` | 基于登录态搜索 X 或小红书帖子，以帖子为粒度返回结构化结果并保存为 Markdown |
+| `open_login(platform)` | 唯一使用有窗口模式的工具：打开本机浏览器并进入平台登录页，由用户自行扫码或输入账号密码 |
+| `check_login(platform)` | 使用无头浏览器检查指定平台是否已登录，只返回布尔状态，不输出 cookie 值 |
+| `prepare_post(platform, text, media_paths, dry_run)` | 使用无头浏览器打开 X 发帖编辑器并填入文字与媒体；默认 `dry_run=true` 不发布，仅在用户明确授权时传 `dry_run=false` 真正发布 |
+| `search_posts(platform, query, limit, output_path)` | 使用无头浏览器基于登录态搜索 X、小红书或脉脉帖子，以帖子为粒度返回结构化结果并保存为 Markdown |
 | `browser_status` | 查看后台浏览器、可执行文件、profile 与运行模式，不启动浏览器 |
 | `close_browser` | 关闭后台浏览器，登录态保留在 profile 中 |
 
@@ -20,18 +20,19 @@
 
 - `xiaohongshu`：别名 `xhs`、`小红书`
 - `x`：别名 `twitter`
+- `maimai`：别名 `脉脉`
 
 ## 登录流程
 
 1. 调用 `list_platforms` 确认平台可用。
-2. 调用 `open_login`，例如 `open_login(platform="xiaohongshu")` 或 `open_login(platform="x")`。
-3. 在弹出的浏览器窗口中由用户自行完成登录（小红书可扫码，X 使用手机号、用户名/密码或第三方账号）。保持窗口打开。
-4. 调用 `check_login` 确认登录态。
+2. 调用 `open_login`，例如 `open_login(platform="xiaohongshu")`、`open_login(platform="x")` 或 `open_login(platform="maimai")`。
+3. 在弹出的浏览器窗口中由用户自行完成登录（小红书可扫码，X 使用手机号、用户名/密码或第三方账号，脉脉使用其登录页方式）。保持窗口打开。
+4. 调用 `check_login` 确认登录态。`open_login` 是唯一使用有窗口模式的工具；`check_login`、`search_posts` 与 `prepare_post` 都使用无头浏览器，如当前存在有窗口实例会自动切换到无头实例。
 5. 不再需要浏览器时调用 `close_browser`；登录态已写入专用 profile，下次启动仍可复用。
 
 `open_login` 返回结果包含 `auth_url`，并在 `message` 中明确给出授权 URL，类似 Google Cloud SDK 的登录提示。若浏览器窗口没有自动弹出，可以手动打开该 URL；登录必须发生在服务启动的专用 profile 浏览器中，日常浏览器里的登录不会被服务读取。
 
-登录完成后即使手动关闭了浏览器，`check_login` 也会启动有窗口实例读取 profile 判定登录态，并保持浏览器运行供后续操作复用；不再在同一 profile 上临时切换无窗口模式。
+登录完成后即使手动关闭了浏览器，`check_login` 也会启动无头实例读取 profile 判定登录态，并保持该无头实例运行供后续操作复用。除 `open_login` 外不再使用有窗口模式。
 
 ## 发帖（X，默认 dry run）
 
@@ -81,18 +82,18 @@
 }
 ```
 
-- 支持平台：`xiaohongshu` 与 `x`。
+- 支持平台：`xiaohongshu`、`x` 与 `maimai`。
 - 搜索前会检查平台登录态；未登录时提示先调用 `open_login`。
-- 使用已登录的专用 profile 浏览器，优先复用已有搜索标签页；小红书从首页搜索框输入关键词提交，再通过 UI 滚动加载，不会干扰当前发帖草稿或登录页面。
+- 使用已登录的无头专用 profile 浏览器，优先复用已有搜索标签页；小红书从首页搜索框输入关键词提交，再通过 UI 滚动加载，不会干扰当前发帖草稿；脉脉直接打开搜索中心网页并滚动加载动态结果。
 - `limit` 默认 10，最大 50；达到指定数量或页面无法继续加载时停止。
 - 结果以帖子为粒度，字段包括：平台、帖子 ID、链接、作者、标题、正文/摘要、发布时间、互动数据、媒体链接。
 - 默认 Markdown 输出到 `~/.social-mcp/exports/<platform>-<时间戳>-<关键词>.md`；`output_path` 可指定文件或已存在的目录。
 - Markdown 包含 YAML front matter 与每条帖子的独立小节，便于人类阅读和后续程序解析。
-- X 抓取搜索结果中的推文正文与互动数据；小红书抓取搜索结果卡片中的标题、作者、互动数据、封面与链接，不额外打开笔记详情页。
+- X 抓取搜索结果中的推文正文与互动数据；小红书抓取搜索结果卡片中的标题、作者、互动数据、封面与链接，不额外打开笔记详情页；脉脉抓取动态搜索卡片中的作者、正文、互动数据以及动态链接，不额外打开动态详情页。
 - 类人交互由 myuri 提供：鼠标轨迹、点击、粘贴与滚轮加载采用随机停顿和分段滚动，避免固定机械节奏；不会自动绕过验证码或自动重试发布。
 - 页面返回 403/429 或出现验证码挑战时直接报错并提示人工处理，不返回原始页面 HTML。
 
-搜索实现位于 `src/social_mcp/platforms/x.py`、`src/social_mcp/platforms/xiaohongshu.py` 与 `src/social_mcp/services/search.py`。
+搜索实现位于 `src/social_mcp/platforms/x.py`、`src/social_mcp/platforms/xiaohongshu.py`、`src/social_mcp/platforms/maimai.py` 与 `src/social_mcp/services/search.py`。
 
 ## 浏览器与 profile
 
@@ -100,6 +101,7 @@
 - **独立 profile**：位于 `~/.social-mcp/profiles/<浏览器名>`，例如 `~/.social-mcp/profiles/chrome`。与用户日常浏览器配置完全隔离，服务绝不读写日常 profile。
 - **分离进程与端口自发现**：浏览器以分离进程启动，通过 `--remote-debugging-port=0` 让 Chromium 自选端口；实际端口从 profile 下的 `DevToolsActivePort` 读取。
 - **登录态持久化**：cookie 保存在专用 profile 中。Chrome 与 Edge 使用不同子目录，切换浏览器不会共享登录态。
+- **运行模式**：`open_login` 使用有窗口模式供用户手动登录；其余浏览器操作（`check_login`、`search_posts`、`prepare_post`）默认使用 `--headless=new` 无头模式。
 - **敏感数据**：profile 内含登录 cookie，不要复制、提交或外传。工具返回不包含任何 cookie 值。
 - **类人交互依赖**：浏览器运行时使用 async Playwright 客户端，类人输入层使用 `myuri`（LGPL-3.0-or-later，独立安装的第三方依赖）；服务本体仍为 MIT 许可。
 
@@ -118,7 +120,7 @@
 | `SOCIAL_MCP_HOME` | `~/.social-mcp` | 数据目录，包含 profile、浏览器日志与实例状态 |
 | `SOCIAL_MCP_BROWSER_PATH` | 自动探测 | 指定浏览器可执行文件路径；兼容 `CHROME_EXECUTABLE_PATH` |
 | `SOCIAL_MCP_PROXY` | 自动读取系统/环境代理 | 强制浏览器使用指定代理，例如 `http://127.0.0.1:7897`；不设置时读取系统或环境代理 |
-| `SOCIAL_MCP_DIRECT_DOMAINS` | `xiaohongshu.com,*.xiaohongshu.com,xhscdn.com,*.xhscdn.com,xhslink.com,*.xhslink.com` | 代理存在时强制直连的域名列表，逗号或分号分隔；设为空字符串可关闭默认直连 |
+| `SOCIAL_MCP_DIRECT_DOMAINS` | `xiaohongshu.com,*.xiaohongshu.com,xhscdn.com,*.xhscdn.com,xhslink.com,*.xhslink.com,maimai.cn,*.maimai.cn,taou.com,*.taou.com` | 代理存在时强制直连的域名列表，逗号或分号分隔；设为空字符串可关闭默认直连 |
 | `SOCIAL_MCP_SEARCH_MIN_INTERVAL` | `20` | 同一平台两次搜索之间的最小间隔，单位秒 |
 | `SOCIAL_MCP_SEARCH_HOURLY_LIMIT` | `12` | 每小时搜索次数上限，设为 `0` 可关闭 |
 | `SOCIAL_MCP_SEARCH_DAILY_LIMIT` | `40` | 每 24 小时搜索次数上限，设为 `0` 可关闭 |
@@ -296,6 +298,7 @@ $env:SOCIAL_MCP_INTEGRATION = "1"; uv run pytest -m browser
 - 小红书搜索结果卡片不包含完整正文，当前只抓取卡片层信息；如需完整正文需要额外访问笔记详情页。
 - 发帖仅支持 X 的界面自动化；默认 dry run，用户明确授权后才真正发布；小红书发帖尚未适配。
 - X 页面结构变化可能导致编辑器选择器失效，需要更新 `src/social_mcp/platforms/x.py` 中的选择器并补充测试。
-- 小红书游客态也会下发 `web_session`，所以登录态通过 `/explore` 页面状态 `window.__INITIAL_STATE__.user.loggedIn`（辅以 `userInfo.guest` 与 DOM 标记）判定；X 通过 `auth_token` cookie 判定。平台调整登录机制后需要同步更新适配器。
+- 小红书游客态也会下发 `web_session`，所以登录态通过 `/explore` 页面状态 `window.__INITIAL_STATE__.user.loggedIn`（辅以 `userInfo.guest` 与 DOM 标记）判定；X 通过 `auth_token` cookie 判定；脉脉要求同时存在有效的 `u` 与 `access_token` cookie，单独的 `session` 在游客态也会下发。平台调整登录机制后需要同步更新适配器。
+- 脉脉动态搜索结果的链接依赖页面 React 内部属性中的 `fid`/`efid`，页面改版后可能需要更新 `src/social_mcp/platforms/maimai.py` 的选择器与提取逻辑；当前未适配脉脉发帖。
 - 浏览器自动化可能触发平台风控。登录必须由用户在可见窗口中手动完成，服务不保存账号密码，也不自动过验证码。
 - 所有平台共用一个专用浏览器 profile；同一浏览器内同时登录多个平台，不同浏览器（Chrome / Edge）各自独立。

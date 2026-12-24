@@ -131,7 +131,7 @@ async def search_posts(
             cached = True
         else:
             limits.check_search_allowed(adapter.id)
-            session = await ensure_browser(headed=True)
+            session = await ensure_browser(headed=False)
             limits.record_search(adapter.id)
             async with connected(session) as (_, context, _):
                 page = find_reusable_search_page(context, adapter)
